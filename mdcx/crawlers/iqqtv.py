@@ -178,8 +178,6 @@ class IqqtvCrawler(BaseCrawler):
         if not real_url:
             url_search = iqqtv_url + "search.php?kw=" + number
             ctx.debug(f"搜索地址: {url_search}")
-            if ctx.debug_info.search_urls is None:
-                ctx.debug_info.search_urls = []
             ctx.debug_info.search_urls.append(url_search)
             html_search, error = await self.async_client.get_text(url_search)
             if html_search is None:

@@ -314,10 +314,17 @@ class CrawlerResult(BaseCrawlerResult):
 
 @dataclass
 class CrawlerDebugInfo:
+    """
+    单个爬虫的调试信息.
+
+    search_urls/detail_urls 统一为「始终可追加」的列表: 各爬虫会在不同分支直接 append
+    自己的 URL, 若默认值为 None, 未走赋值分支时就会抛 AttributeError.
+    """
+
     execution_time: float = 0.0
     error: Exception | None = None
-    search_urls: list[str] | None = None
-    detail_urls: list[str] | None = None
+    search_urls: list[str] = field(default_factory=list)
+    detail_urls: list[str] = field(default_factory=list)
     logs: list[str] = field(default_factory=list)
 
 
