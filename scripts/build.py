@@ -114,6 +114,13 @@ class BuildManager:
         r = self._run_command([sys.executable, "-m", "PyInstaller", "-v"], error_msg="PyInstaller 未安装")
         logger.info(f"\tPyInstaller 版本: {r}")
 
+        # 打包只会收集当前解释器环境里的依赖, 缺 GUI 库会打出空壳包
+        self._run_command(
+            [sys.executable, "-c", "import PyQt6.QtCore, PyQt6.QtWidgets"],
+            error_msg=f"当前 Python 环境缺少 PyQt6: {sys.executable}",
+        )
+        logger.info("\tPyQt6: 可用")
+
         # 检查 create-dmg
         if self.is_mac and self.create_dmg:
             r = self._run_command(["create-dmg", "--version"])
@@ -132,8 +139,12 @@ class BuildManager:
     def _generate_spec(self):
         """生成.spec文件"""
         logger.info("生成 .spec 文件...")
+        # 必须用 sys.executable 走模块入口: 直接调 PATH 里的 pyi-makespec 可能来自另一个
+        # Python 环境, 会打出一个缺少 PyQt6/mdcx 的空壳包 (已踩过)
         cmd = [
-            "pyi-makespec",
+            sys.executable,
+            "-m",
+            "PyInstaller.utils.cliutils.makespec",
             "--name",
             self.app_name,
             "--noupx",
@@ -197,7 +208,7 @@ class BuildManager:
         logger.info("开始构建应用...")
         build_start = time.time()
 
-        cmd = ["pyinstaller", f"{self.app_name}.spec", "-y"]
+        cmd = [sys.executable, "-m", "PyInstaller", f"{self.app_name}.spec", "-y"]
         self._run_command(cmd, error_msg="pyinstaller 构建失败")
         build_duration = time.time() - build_start
 
@@ -217,6 +228,36 @@ class BuildManager:
             if app_path.is_file():
                 app_size = app_path.stat().st_size
                 logger.info(f"大小: {app_size / 1024 / 1024:.1f} MB")
+        self._verify_artifact(app_path)
+
+    def _verify_artifact(self, app_path: Path) -> None:
+        """确认产物里真的包含运行必需的模块。
+
+        PyInstaller 用哪个解释器分析, 就只收集那个环境里的依赖; 如果调用到别的
+        Python, 会"构建成功"却打出一个缺 PyQt6 的空壳包, 只有换机运行才暴露。
+        """
+        if not self.is_windows or not app_path.is_file():
+            return
+        try:
+            from PyInstaller.archive.readers import CArchiveReader
+
+            reader = CArchiveReader(str(app_path))
+            entries = list(reader.toc)
+            modules: list[str] = []
+            pyz = next((name for name in entries if name.endswith(".pyz")), None)
+            if pyz:
+                with suppress(Exception):
+                    modules = list(reader.open_embedded_archive(pyz).toc)
+        except Exception as exc:  # 读取失败不阻塞交付, 但要说清楚
+            logger.warning(f"产物自检跳过: {exc}")
+            return
+
+        # PyQt6 是二进制依赖, 直接落在顶层; mdcx 是纯 Python 包, 在 PYZ 内嵌归档里
+        if not any("PyQt6" in entry for entry in entries):
+            raise BuildError("产物缺少 PyQt6, 检查是否用了错误的 Python 环境打包")
+        if not any(item == "mdcx" or item.startswith("mdcx.") for item in modules):
+            raise BuildError("产物缺少 mdcx 包, 检查入口脚本是否被正确分析")
+        logger.info(f"✅ 产物自检通过: 顶层 {len(entries)} 项 / 模块 {len(modules)} 个, 含 PyQt6 与 mdcx")
 
     def _create_dmg(self):
         """创建DMG文件"""
