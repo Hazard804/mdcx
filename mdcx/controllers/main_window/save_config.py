@@ -659,7 +659,7 @@ def save_config(self: "MyMAinWindow"):
         manager.config.timed_interval = timedelta(minutes=30)  # 默认值
 
     # 开关汇总和其他设置
-    show_logs_value = not self.Ui.textBrowser_log_main_2.isHidden()
+    show_logs_value = not self.Ui.log_view_request.isHidden()
     switch_actions = get_checkboxes(
         (self.Ui.checkBox_auto_start, Switch.AUTO_START),
         (self.Ui.checkBox_auto_exit, Switch.AUTO_EXIT),

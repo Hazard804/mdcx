@@ -1010,6 +1010,7 @@ def load_config(self: "MyMAinWindow"):
         self.dark_mode = Switch.DARK_MODE in switch_on
         apply_site_priority_theme(self)
         self.show_hide_logs(Switch.SHOW_LOGS in switch_on)
+        self.refresh_log_views_config()  # 请求日志面板是否展示明细由配置决定
 
         # 隐藏窗口设置
         if Switch.HIDE_CLOSE in switch_on:

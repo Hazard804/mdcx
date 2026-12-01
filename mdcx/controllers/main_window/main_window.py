@@ -6,7 +6,6 @@ import threading
 import time
 import traceback
 import webbrowser
-from collections import deque
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -57,6 +56,7 @@ from mdcx.image import PreviewImageLoader
 from mdcx.models.enums import FileMode
 from mdcx.models.flags import Flags
 from mdcx.models.log_buffer import LogBuffer
+from mdcx.models.log_hub import LogFileSink, log_hub
 from mdcx.models.types import CrawlersResult, FileInfo, OtherInfo, ShowData
 from mdcx.signals import signal_qt
 from mdcx.tools.actress_db import ActressDB
@@ -65,8 +65,6 @@ from mdcx.tools.emby_actor_info import creat_kodi_actors, show_emby_actor_list, 
 from mdcx.tools.missing import check_missing_number
 from mdcx.tools.subtitle import add_sub_for_all_video
 from mdcx.utils import (
-    add_html,
-    add_html_plain_text,
     executor,
     get_current_time,
     get_used_time,
@@ -85,7 +83,7 @@ from mdcx.views.MDCx import Ui_MDCx
 
 from ..cut_window import CutWindow
 from .handlers import show_netstatus
-from .init import Init_QSystemTrayIcon, Init_Singal, Init_Ui, init_QTreeWidget
+from .init import Init_QSystemTrayIcon, Init_Singal, Init_Ui, init_QTreeWidget, refresh_log_views_config
 from .load_config import load_config
 from .save_config import save_config
 from .site_priority_dialog import apply_site_priority_theme
@@ -106,14 +104,19 @@ WINDOWS_RESERVED_DIR_NAMES = {
 }
 DEFAULT_LINK_DIR_NAME = "unnamed"
 
+# 日志落盘线程, 进程内只启动一次
+_LOG_SINK: LogFileSink | None = None
+
+
+def _stop_log_sink() -> None:
+    global _LOG_SINK
+    if _LOG_SINK is not None:
+        _LOG_SINK.stop()
+        _LOG_SINK = None
+
 
 class MyMAinWindow(QMainWindow):
     # region 信号量
-    main_logs_show = pyqtSignal(str)  # 显示刮削日志信号
-    main_logs_clear = pyqtSignal(str)  # 清空刮削日志信号
-    req_logs_clear = pyqtSignal(str)  # 清空请求日志信号
-    main_req_logs_show = pyqtSignal(str)  # 显示刮削后台日志信号
-    net_logs_show = pyqtSignal(str)  # 显示网络检测日志信号
     set_javdb_cookie = pyqtSignal(str)  # 加载javdb cookie文本内容到设置页面
     set_javdb_status = pyqtSignal(str)  # javdb 检查状态更新
     set_fc2ppvdb_status = pyqtSignal(str)  # fc2ppvdb 检查状态更新
@@ -151,11 +154,6 @@ class MyMAinWindow(QMainWindow):
         self.img_path = None  # 当前树状图选中文件的图片地址
         self.m_drag = False  # 允许鼠标拖动的标识
         self.m_DragPosition: QPoint | None = None  # 鼠标拖动位置
-        self.logs_counts = 0  # 日志次数（每1w次清屏）
-        self.req_logs_counts = 0  # 日志次数（每1w次清屏）
-        self.main_log_queue: deque[str] = deque()
-        self.main_log_batch_size = 80
-        self.main_log_max_count = 10000
         self.network_check_cancel_event: threading.Event | None = None
         self.network_check_future = None
         self.file_main_open_path = Path()  # 主界面打开的文件路径
@@ -169,10 +167,6 @@ class MyMAinWindow(QMainWindow):
         # self.window_marjin = 0 窗口外边距，为0时不往里缩
         self.show_flag = True  # 是否加载刷新样式
 
-        self.timer = QTimer()  # 初始化一个定时器，用于显示日志
-        self.timer.timeout.connect(self.show_detail_log)
-        self.timer.timeout.connect(self._flush_main_log_queue)
-        self.timer.start(100)  # 设置间隔100毫秒
         self.timer_scrape = QTimer()  # 初始化一个定时器，用于间隔刮削
         self.timer_scrape.timeout.connect(self.auto_scrape)
         self.timer_update = QTimer()  # 初始化一个定时器，用于检查更新
@@ -211,6 +205,7 @@ class MyMAinWindow(QMainWindow):
         self.Init_Singal()  # 信号连接
         self.Init_Ui()  # 设置Ui初始状态
         self.load_config()  # 加载配置
+        self._start_log_sink()  # 启动日志落盘线程, 保证内存日志有界但磁盘不丢
         self._setup_name_template_preview()
         get_success_list()  # 获取历史成功刮削列表
         # endregion
@@ -624,7 +619,7 @@ class MyMAinWindow(QMainWindow):
                         time.time() - self.start_click_time < 0.05
                     ):
                         self._pic_main_clicked()
-        if a0 is self.Ui.textBrowser_log_main.viewport() or a0 is self.Ui.textBrowser_log_main_2.viewport():
+        if a0 is self.Ui.log_view_main.table.viewport() or a0 is self.Ui.log_view_request.table.viewport():
             if not self.Ui.textBrowser_log_main_3.isHidden() and a1.type() == QEvent.Type.MouseButtonPress:
                 self.Ui.textBrowser_log_main_3.hide()
                 self.Ui.pushButton_scraper_failed_list.hide()
@@ -778,6 +773,22 @@ class MyMAinWindow(QMainWindow):
                 return
         self.exit_app()
 
+    def _start_log_sink(self):
+        """启动日志落盘线程。关闭「保存日志」时不启动, 内存环形缓冲仍然可用。"""
+        global _LOG_SINK
+        if _LOG_SINK is not None:
+            return
+        if not manager.config.save_log:
+            for view in (self.Ui.log_view_main, self.Ui.log_view_request, self.Ui.log_view_net):
+                if view.load_button is not None:
+                    view.load_button.setToolTip("「保存日志」已关闭，无法从文件载入完整日志")
+            return
+        _LOG_SINK = LogFileSink(manager.data_folder / "Log", log_hub)
+        _LOG_SINK.start()
+        # 注入 sink 后, 日志视图可以从文件回读「本次启动到关闭」的完整日志
+        for view in (self.Ui.log_view_main, self.Ui.log_view_request, self.Ui.log_view_net):
+            view.set_log_sink(_LOG_SINK)
+
     # 关闭窗口
     def exit_app(self):
         show_poster = manager.config.show_poster
@@ -787,8 +798,8 @@ class MyMAinWindow(QMainWindow):
         if self.Ui.checkBox_cover.isChecked() != show_poster:
             manager.config.show_poster = self.Ui.checkBox_cover.isChecked()
             need_save_config = True
-        if self.Ui.textBrowser_log_main_2.isHidden() == (Switch.SHOW_LOGS in switch_on):
-            if self.Ui.textBrowser_log_main_2.isHidden():
+        if self.Ui.log_view_request.isHidden() == (Switch.SHOW_LOGS in switch_on):
+            if self.Ui.log_view_request.isHidden():
                 manager.config.switch_on.remove(Switch.SHOW_LOGS)
             else:
                 manager.config.switch_on.append(Switch.SHOW_LOGS)
@@ -803,6 +814,7 @@ class MyMAinWindow(QMainWindow):
         if hasattr(self, "tray_icon"):
             self.tray_icon.hide()
         signal_qt.show_traceback_log("\n\n\n\n************ 程序正常退出！************\n")
+        _stop_log_sink()  # 退出前把缓冲区里的日志刷盘
         os._exit(0)
 
     # endregion
@@ -903,7 +915,7 @@ class MyMAinWindow(QMainWindow):
         # 显示版本信息和反馈入口
         signal_qt.show_log_text(version_info)
         if feedback or download_link:
-            self.main_logs_show.emit(f"{feedback}{download_link}")
+            signal_qt.show_log_text(f"{feedback}{download_link}")
         signal_qt.show_log_text("================================================================================")
         self.pushButton_check_javdb_cookie_clicked()  # 检测javdb cookie
         self.pushButton_check_javbus_cookie_clicked()  # 检测javbus cookie
@@ -944,9 +956,7 @@ class MyMAinWindow(QMainWindow):
         )
         self.Ui.stackedWidget.setCurrentIndex(1)
         self.set_left_button_style()
-        self.Ui.pushButton_log.setStyleSheet(
-            "font-weight: bold; background-color: rgba(160,160,165,60);"
-        )  # self.Ui.textBrowser_log_main.verticalScrollBar().setValue(  #     self.Ui.textBrowser_log_main.verticalScrollBar().maximum())  # self.Ui.textBrowser_log_main_2.verticalScrollBar().setValue(  #     self.Ui.textBrowser_log_main_2.verticalScrollBar().maximum())
+        self.Ui.pushButton_log.setStyleSheet("font-weight: bold; background-color: rgba(160,160,165,60);")
 
     # 点左侧的工具按钮
     def pushButton_tool_clicked(self):
@@ -2236,9 +2246,14 @@ class MyMAinWindow(QMainWindow):
     # endregion
 
     # region 日志页
+    # 日志页面显示内容
+    def show_log_text(self, text):
+        """窗口内的日志调用点统一转投 LogHub, 与 signal_qt.show_log_text 等价。"""
+        signal_qt.show_log_text(text)
+
     # 日志页点展开折叠日志
     def pushButton_show_hide_logs_clicked(self):
-        if self.Ui.textBrowser_log_main_2.isHidden():
+        if self.Ui.log_view_request.isHidden():
             self.show_hide_logs(True)
         else:
             self.show_hide_logs(False)
@@ -2247,24 +2262,13 @@ class MyMAinWindow(QMainWindow):
     def show_hide_logs(self, show):
         if show:
             self.Ui.pushButton_show_hide_logs.setIcon(QIcon(resources.hide_logs_icon))
-            self.Ui.textBrowser_log_main_2.show()
-            self.Ui.textBrowser_log_main.resize(790, 418)
-            self.Ui.textBrowser_log_main.verticalScrollBar().setValue(
-                self.Ui.textBrowser_log_main.verticalScrollBar().maximum()
-            )
-            self.Ui.textBrowser_log_main_2.verticalScrollBar().setValue(
-                self.Ui.textBrowser_log_main_2.verticalScrollBar().maximum()
-            )
-
-            # self.Ui.textBrowser_log_main_2.moveCursor(self.Ui.textBrowser_log_main_2.textCursor().End)
-
+            self.Ui.log_view_request.show()
+            # 主日志让出下方空间给请求日志, 高度与 log_view_request 的 y 起点对齐
+            self.Ui.log_view_main.setGeometry(28, 58, 790, 366)
         else:
             self.Ui.pushButton_show_hide_logs.setIcon(QIcon(resources.show_logs_icon))
-            self.Ui.textBrowser_log_main_2.hide()
-            self.Ui.textBrowser_log_main.resize(790, 689)
-            self.Ui.textBrowser_log_main.verticalScrollBar().setValue(
-                self.Ui.textBrowser_log_main.verticalScrollBar().maximum()
-            )
+            self.Ui.log_view_request.hide()
+            self.Ui.log_view_main.setGeometry(28, 58, 790, 626)
 
     # 日志页点展开折叠失败列表
     def pushButton_show_hide_failed_list_clicked(self):
@@ -2308,62 +2312,6 @@ class MyMAinWindow(QMainWindow):
             if filename:
                 with open(filename, "w", encoding="utf-8") as f:
                     f.write(self.Ui.textBrowser_log_main_3.toPlainText().strip())
-
-    def _write_main_logs_to_file(self, logs: list[str]):
-        if not logs:
-            return
-        text = "\n".join(logs) + "\n"
-        try:
-            Flags.log_txt.write(text.encode("utf-8"))
-        except Exception:
-            log_folder = manager.data_folder / "Log"
-            if not os.path.exists(log_folder):
-                os.makedirs(log_folder, exist_ok=True)
-            log_name = time.strftime("%Y-%m-%d-%H-%M-%S", time.localtime()) + ".txt"
-            log_name = log_folder / log_name
-            try:
-                Flags.log_txt = open(log_name, "wb", buffering=0)
-                Flags.log_txt.write(text.encode("utf-8"))
-                self.main_log_queue.appendleft(f"创建日志文件: {log_name}")
-            except Exception:
-                signal_qt.show_traceback_log(traceback.format_exc())
-
-    def _flush_main_log_queue(self):
-        if not self.main_log_queue:
-            return
-        logs: list[str] = []
-        while self.main_log_queue and len(logs) < self.main_log_batch_size:
-            logs.append(self.main_log_queue.popleft())
-        if manager.config.save_log:
-            self._write_main_logs_to_file(logs)
-        try:
-            self.logs_counts += len(logs)
-            if self.logs_counts >= self.main_log_max_count:
-                self.logs_counts = len(logs)
-                self.main_logs_clear.emit("")
-                self.main_logs_show.emit(add_html(" 🗑️ 日志过多，已清屏！"))
-            self.main_logs_show.emit(add_html("\n".join(logs)))
-        except Exception:
-            signal_qt.show_traceback_log(traceback.format_exc())
-            self.Ui.textBrowser_log_main.append(traceback.format_exc())
-
-    # 显示详细日志
-    def show_detail_log(self):
-        text = signal_qt.get_log()
-        if text and manager.config.show_web_log:
-            self.main_req_logs_show.emit(add_html_plain_text(text))
-            if self.req_logs_counts < 10000:
-                self.req_logs_counts += 1
-            else:
-                self.req_logs_counts = 0
-                self.req_logs_clear.emit("")
-                self.main_req_logs_show.emit(add_html_plain_text(" 🗑️ 日志过多，已清屏！"))
-
-    # 日志页面显示内容
-    def show_log_text(self, text):
-        if not text:
-            return
-        self.main_log_queue.append(str(text))
 
     # endregion
 
@@ -3063,11 +3011,7 @@ class MyMAinWindow(QMainWindow):
 
     # 检测网络界面日志显示
     def show_net_info(self, text):
-        try:
-            self.net_logs_show.emit(add_html_plain_text(text))
-        except Exception:
-            signal_qt.show_traceback_log(traceback.format_exc())
-            self.Ui.textBrowser_net_main.append(traceback.format_exc())
+        signal_qt.show_net_info(text)
 
     # 检查javdb cookie
     def pushButton_check_javdb_cookie_clicked(self):
@@ -3383,6 +3327,7 @@ MyMAinWindow.save_config = save_config
 MyMAinWindow.Init_QSystemTrayIcon = Init_QSystemTrayIcon
 MyMAinWindow.Init_Ui = Init_Ui
 MyMAinWindow.Init_Singal = Init_Singal
+MyMAinWindow.refresh_log_views_config = refresh_log_views_config
 MyMAinWindow.init_QTreeWidget = init_QTreeWidget
 MyMAinWindow.set_style = set_style
 MyMAinWindow.set_dark_style = set_dark_style

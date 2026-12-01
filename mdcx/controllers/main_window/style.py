@@ -241,14 +241,17 @@ def _apply_log_document_style(self: "MyMAinWindow", dark: bool) -> None:
         }}
     """
     for text_browser in (
-        self.Ui.textBrowser_log_main,
-        self.Ui.textBrowser_log_main_2,
         self.Ui.textBrowser_log_main_3,
-        self.Ui.textBrowser_net_main,
         self.Ui.textBrowser_show_success_list,
         self.Ui.textBrowser_show_tips,
     ):
         text_browser.document().setDefaultStyleSheet(document_style)
+
+
+def _sync_log_view_theme(self: "MyMAinWindow"):
+    """主题切换时同步日志表格的自绘色板。"""
+    for view in (self.Ui.log_view_main, self.Ui.log_view_request, self.Ui.log_view_net):
+        view.set_dark(self.dark_mode)
 
 
 def set_style(self: "MyMAinWindow"):
@@ -258,6 +261,7 @@ def set_style(self: "MyMAinWindow"):
 
     apply_application_palette(False)
     _apply_log_document_style(self, False)
+    _sync_log_view_theme(self)
     self.Ui.treeWidget_number.setStyleSheet(build_tree_widget_style(False))
 
     # 控件美化 左侧栏样式
@@ -469,18 +473,27 @@ def set_style(self: "MyMAinWindow"):
             border: {self.window_border}px solid rgba(20,20,20,50);
             border-radius: {self.window_radius}px;
        }}
-        QTextBrowser#textBrowser_log_main,#textBrowser_net_main{{
+        QTableView#tableView_log{{
             font-size:13px;
             border: 0px solid #BEBEBE;
             background-color: rgba(246,246,246,0);
-            padding: 2px, 2px;
+            selection-background-color: #2d6cdf;
+            selection-color: #ffffff;
         }}
-        QTextBrowser#textBrowser_log_main_2{{
-            font-size:13px;
-            border-radius: 0px;
-            border-top: 1px solid #BEBEBE;
-            background-color: rgba(238,245,245,60);
-            padding: 2px, 2px;
+        QTableView#tableView_log QHeaderView::section{{
+            background-color: rgba(232,240,240,200);
+            border: none;
+            border-bottom: 1px solid #DDE3E3;
+            padding: 2px 6px;
+            font-size: 12px;
+            color: #5A6363;
+        }}
+        QTableView#tableView_log QTableCornerButton::section{{
+            background-color: rgba(232,240,240,200);
+            border: none;
+        }}
+        QWidget#widget_log_toolbar{{
+            background: transparent;
         }}
         QTextBrowser#textBrowser_log_main_3{{
             font-size:13px;
@@ -721,6 +734,7 @@ def set_style(self: "MyMAinWindow"):
 def set_dark_style(self: "MyMAinWindow"):
     apply_application_palette(True)
     _apply_log_document_style(self, True)
+    _sync_log_view_theme(self)
     self.Ui.treeWidget_number.setStyleSheet(build_tree_widget_style(True))
 
     # 控件美化 左侧栏样式 暗黑模式
@@ -938,18 +952,27 @@ def set_dark_style(self: "MyMAinWindow"):
             border: {self.window_border}px solid rgba(20,20,20,50);
             border-radius: {self.window_radius}px;
        }}
-        QTextBrowser#textBrowser_log_main,#textBrowser_net_main{{
+        QTableView#tableView_log{{
             font-size:13px;
-            border: 0px solid #BEBEBE;
-            background-color: rgba(246,246,246,0);
-            padding: 2px, 2px;
-        }}
-        QTextBrowser#textBrowser_log_main_2{{
-            font-size:13px;
-            border-radius: 0px;
-            border-top: 1px solid #BEBEBE;
+            border: 0px solid #2A3644;
             background-color: #18222D;
-            padding: 2px, 2px;
+            selection-background-color: #2f5f9e;
+            selection-color: #ffffff;
+        }}
+        QTableView#tableView_log QHeaderView::section{{
+            background-color: #1F2A35;
+            border: none;
+            border-bottom: 1px solid #2A3644;
+            padding: 2px 6px;
+            font-size: 12px;
+            color: #9FB0C0;
+        }}
+        QTableView#tableView_log QTableCornerButton::section{{
+            background-color: #1F2A35;
+            border: none;
+        }}
+        QWidget#widget_log_toolbar{{
+            background: transparent;
         }}
         QTextBrowser#textBrowser_log_main_3{{
             font-size:13px;

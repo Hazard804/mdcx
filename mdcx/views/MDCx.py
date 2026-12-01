@@ -13,6 +13,9 @@
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+from mdcx.models.log_hub import CHANNEL_MAIN, CHANNEL_NET, CHANNEL_REQUEST
+from mdcx.views.log_view import LogView
+
 
 class Ui_MDCx(object):
     def setupUi(self, MDCx):
@@ -437,31 +440,15 @@ class Ui_MDCx(object):
         self.stackedWidget.addWidget(self.page_main)
         self.page_log = QtWidgets.QWidget()
         self.page_log.setObjectName("page_log")
-        self.textBrowser_log_main_2 = QtWidgets.QTextBrowser(parent=self.page_log)
-        self.textBrowser_log_main_2.setGeometry(QtCore.QRect(28, 421, 790, 271))
-        self.textBrowser_log_main_2.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
-        self.textBrowser_log_main_2.setStyleSheet("")
-        self.textBrowser_log_main_2.setFrameShape(QtWidgets.QFrame.Shape.Box)
-        self.textBrowser_log_main_2.setFrameShadow(QtWidgets.QFrame.Shadow.Raised)
-        self.textBrowser_log_main_2.setReadOnly(True)
-        self.textBrowser_log_main_2.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextBrowserInteraction)
-        self.textBrowser_log_main_2.setOpenExternalLinks(True)
-        self.textBrowser_log_main_2.setOpenLinks(True)
-        self.textBrowser_log_main_2.setObjectName("textBrowser_log_main_2")
+        self.log_view_main = LogView(CHANNEL_MAIN, self.page_log)
+        self.log_view_main.setGeometry(QtCore.QRect(28, 58, 790, 366))
+        self.log_view_main.setObjectName("log_view_main")
         self.pushButton_start_cap2 = QtWidgets.QPushButton(parent=self.page_log)
         self.pushButton_start_cap2.setGeometry(QtCore.QRect(680, 13, 120, 40))
         self.pushButton_start_cap2.setObjectName("pushButton_start_cap2")
-        self.textBrowser_log_main = QtWidgets.QTextBrowser(parent=self.page_log)
-        self.textBrowser_log_main.setGeometry(QtCore.QRect(28, 0, 790, 421))
-        self.textBrowser_log_main.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
-        self.textBrowser_log_main.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
-        self.textBrowser_log_main.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)
-        self.textBrowser_log_main.setMidLineWidth(0)
-        self.textBrowser_log_main.setReadOnly(True)
-        self.textBrowser_log_main.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextBrowserInteraction)
-        self.textBrowser_log_main.setOpenExternalLinks(True)
-        self.textBrowser_log_main.setOpenLinks(True)
-        self.textBrowser_log_main.setObjectName("textBrowser_log_main")
+        self.log_view_request = LogView(CHANNEL_REQUEST, self.page_log)
+        self.log_view_request.setGeometry(QtCore.QRect(28, 432, 790, 260))
+        self.log_view_request.setObjectName("log_view_request")
         self.pushButton_show_hide_logs = QtWidgets.QPushButton(parent=self.page_log)
         self.pushButton_show_hide_logs.setGeometry(QtCore.QRect(0, 650, 40, 40))
         self.pushButton_show_hide_logs.setMouseTracking(True)
@@ -505,8 +492,8 @@ class Ui_MDCx(object):
         self.pushButton_save_failed_list.setAutoDefault(False)
         self.pushButton_save_failed_list.setDefault(False)
         self.pushButton_save_failed_list.setObjectName("pushButton_save_failed_list")
-        self.textBrowser_log_main_2.raise_()
-        self.textBrowser_log_main.raise_()
+        self.log_view_request.raise_()
+        self.log_view_main.raise_()
         self.pushButton_start_cap2.raise_()
         self.pushButton_show_hide_logs.raise_()
         self.textBrowser_log_main_3.raise_()
@@ -516,12 +503,9 @@ class Ui_MDCx(object):
         self.stackedWidget.addWidget(self.page_log)
         self.page_net = QtWidgets.QWidget()
         self.page_net.setObjectName("page_net")
-        self.textBrowser_net_main = QtWidgets.QTextBrowser(parent=self.page_net)
-        self.textBrowser_net_main.setGeometry(QtCore.QRect(30, 0, 790, 682))
-        self.textBrowser_net_main.setStyleSheet("")
-        self.textBrowser_net_main.setReadOnly(True)
-        self.textBrowser_net_main.setOpenExternalLinks(True)
-        self.textBrowser_net_main.setObjectName("textBrowser_net_main")
+        self.log_view_net = LogView(CHANNEL_NET, self.page_net)
+        self.log_view_net.setGeometry(QtCore.QRect(28, 58, 790, 624))
+        self.log_view_net.setObjectName("log_view_net")
         self.pushButton_check_net = QtWidgets.QPushButton(parent=self.page_net)
         self.pushButton_check_net.setGeometry(QtCore.QRect(680, 13, 120, 40))
         self.pushButton_check_net.setObjectName("pushButton_check_net")
@@ -10315,39 +10299,7 @@ class Ui_MDCx(object):
         self.treeWidget_number.setSortingEnabled(__sortingEnabled)
         self.label_file_path.setText(_translate("MDCx", "视频目录设置：【设置】-【目录】-【待刮削视频目录】。程序将刮削该目录及子目录的所有文件。"))
         self.pushButton_select_media_folder.setText(_translate("MDCx", "选择目录"))
-        self.textBrowser_log_main_2.setHtml(_translate("MDCx", "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0//EN\" \"http://www.w3.org/TR/REC-html40/strict.dtd\">\n"
-"                <html><head><meta name=\"qrichtext\" content=\"1\" /><style type=\"text/css\">\n"
-"                p, li { white-space: pre-wrap; }\n"
-"                </style></head><body style=\" font-family:\'.AppleSystemUIFont\'; font-size:13pt; font-weight:400; font-style:normal;\">\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-family:\'Microsoft YaHei UI\'; font-size:9pt;\"> </span> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-family:\'Microsoft YaHei UI\'; font-size:9pt;\"> </span> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-family:\'Microsoft YaHei UI\'; font-size:9pt;\"> </span></p></body></html>"))
         self.pushButton_start_cap2.setText(_translate("MDCx", "开始"))
-        self.textBrowser_log_main.setHtml(_translate("MDCx", "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0//EN\" \"http://www.w3.org/TR/REC-html40/strict.dtd\">\n"
-"                <html><head><meta name=\"qrichtext\" content=\"1\" /><style type=\"text/css\">\n"
-"                p, li { white-space: pre-wrap; }\n"
-"                </style></head><body style=\" font-family:\'.AppleSystemUIFont\'; font-size:13pt; font-weight:400; font-style:normal;\">\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-family:\'Microsoft YaHei UI\'; font-size:9pt;\"> </span> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-family:\'Microsoft YaHei UI\'; font-size:9pt;\"> </span> </p>\n"
-"                <p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-family:\'Microsoft YaHei UI\'; font-size:9pt;\"> </span></p></body></html>"))
         self.pushButton_view_failed_list.setText(_translate("MDCx", "失败 0"))
         self.textBrowser_log_main_3.setHtml(_translate("MDCx", "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0//EN\" \"http://www.w3.org/TR/REC-html40/strict.dtd\">\n"
 "                <html><head><meta name=\"qrichtext\" content=\"1\" /><style type=\"text/css\">\n"

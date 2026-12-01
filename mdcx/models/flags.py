@@ -2,7 +2,7 @@ import os
 from asyncio import Event
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from .enums import FileMode
 from .types import ScrapeResult
@@ -85,7 +85,6 @@ class _Flags:
     stop_requested: bool = False  # 手动停止刮削请求标识
 
     # show
-    log_txt: Any = None  # 日志文件对象
     scrape_like_text: str = ""
     main_mode_text: str = ""
 

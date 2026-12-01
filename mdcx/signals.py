@@ -1,9 +1,8 @@
-import threading
-import time
 from typing import Literal
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+from .models.log_hub import CHANNEL_MAIN, CHANNEL_NET, CHANNEL_REQUEST, LEVEL_ERROR, log_hub
 from .models.types import ShowData
 from .utils import singleton
 
@@ -11,9 +10,7 @@ from .utils import singleton
 @singleton
 class Signals(QObject):
     # region signal
-    log_text = pyqtSignal(str)
     scrape_info = pyqtSignal(str)
-    net_info = pyqtSignal(str)
     exec_set_main_info = pyqtSignal(ShowData)  # 主界面更新番号信息
     change_buttons_status = pyqtSignal()
     reset_buttons_status = pyqtSignal()
@@ -30,38 +27,33 @@ class Signals(QObject):
     # endregion
     def __init__(self):
         super().__init__()
-        self.log_lock = threading.Lock()
-        self.detail_log_list = []
+        # 刮削流程的停止标志; 日志写入不再受它影响, 否则停止过程中的关键日志会丢失
         self.stop = False
 
     def add_log(self, *text):
-        """打印日志到日志页下方详情框"""
-        if self.stop:
+        """记录一条网络请求明细, 显示在「请求日志」面板。"""
+        if not text:
             return
-        try:
-            with self.log_lock:
-                self.detail_log_list.append(f" ⏰ {time.strftime('%H:%M:%S', time.localtime())} {' '.join(text)}")
-        except Exception:
-            pass
-
-    def get_log(self):
-        with self.log_lock:
-            text = "\n".join(self.detail_log_list)
-            self.detail_log_list = []
-        return text
+        log_hub.write(CHANNEL_REQUEST, " ".join(str(item) for item in text))
 
     def show_traceback_log(self, text):
+        """异常堆栈: 同时输出到控制台与主日志, 并标记为错误级别。"""
         print(text)
-        self.add_log(text)
+        log_hub.write(CHANNEL_MAIN, text, level=LEVEL_ERROR)
 
     def show_log_text(self, text):
-        self.log_text.emit(text)
+        """业务日志的统一入口, 显示在「刮削日志」面板。
+
+        保留原签名: 371 个调用点无需改动, 级别与来源番号由 LogHub 按行推断。
+        """
+        log_hub.write(CHANNEL_MAIN, text)
 
     def show_scrape_info(self, before_info=""):
         self.scrape_info.emit(before_info)
 
     def show_net_info(self, text):
-        self.net_info.emit(text)
+        """网络连通性检测日志, 显示在「网络检测」面板。"""
+        log_hub.write(CHANNEL_NET, text)
 
     def set_main_info(self, show_data=None):
         if show_data is None:

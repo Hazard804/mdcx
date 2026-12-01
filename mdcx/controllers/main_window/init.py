@@ -1,4 +1,3 @@
-import re
 import traceback
 import webbrowser
 from typing import TYPE_CHECKING
@@ -8,6 +7,7 @@ from PyQt6.QtGui import QAction, QIcon
 from PyQt6.QtWidgets import QAbstractItemView, QComboBox, QListView, QMenu, QSystemTrayIcon, QTreeWidgetItem
 
 from mdcx.config.extend import get_movie_path_setting
+from mdcx.config.manager import manager
 from mdcx.config.resources import resources
 from mdcx.consts import GITHUB_RELEASES_URL, IS_WINDOWS
 from mdcx.crawlers import get_registered_crawler_site_values
@@ -119,10 +119,9 @@ def Init_Ui(self: "MyMAinWindow"):
     self.Ui.comboBox_website_all.addItems(supported_websites)
     self.Ui.comboBox_custom_website.addItems(supported_websites)
     _setup_combo_boxes(self)
-    self.Ui.textBrowser_log_main.document().setMaximumBlockCount(6000)
-    self.Ui.textBrowser_log_main_2.document().setMaximumBlockCount(3000)
-    self.Ui.textBrowser_log_main.viewport().installEventFilter(self)  # 注册事件用于识别点击控件时隐藏失败列表面板
-    self.Ui.textBrowser_log_main_2.viewport().installEventFilter(self)
+    # 注册事件用于识别点击控件时隐藏失败列表面板
+    self.Ui.log_view_main.table.viewport().installEventFilter(self)
+    self.Ui.log_view_request.table.viewport().installEventFilter(self)
     self.Ui.pushButton_save_failed_list.setIcon(QIcon(resources.save_failed_list_icon))
     self.Ui.widget_show_success.resize(811, 511)
     self.Ui.widget_show_success.hide()
@@ -148,9 +147,7 @@ def _setup_combo_boxes(self: "MyMAinWindow") -> None:
 
 def Init_Singal(self: "MyMAinWindow"):
     # region 外部信号量连接
-    signal_qt.log_text.connect(self.show_log_text)  # 可视化日志输出
     signal_qt.scrape_info.connect(self.show_scrape_info)  # 可视化日志输出
-    signal_qt.net_info.connect(self.show_net_info)  # 可视化日志输出
     signal_qt.exec_set_main_info.connect(self.set_main_info)
     signal_qt.change_buttons_status.connect(self.change_buttons_status)
     signal_qt.reset_buttons_status.connect(self.reset_buttons_status)
@@ -278,28 +275,9 @@ def Init_Singal(self: "MyMAinWindow"):
         webbrowser.open(f"{GITHUB_RELEASES_URL}/tag/actor_info_database")
     )
 
-    # 日志窗口链接仅外部打开，避免 QTextBrowser 内部跳转导致日志页变空
-    self.Ui.textBrowser_log_main.setOpenLinks(False)
-    self.Ui.textBrowser_log_main_2.setOpenLinks(False)
-    self.Ui.textBrowser_net_main.setOpenLinks(False)
-
-    def _open_safe_url(url):
-        raw = url.toString()
-        m = re.match(r"^(https?://[^\s\"'<>]+)", raw)
-        target = m.group(1) if m else raw
-        webbrowser.open(target)
-
-    self.Ui.textBrowser_log_main.anchorClicked.connect(lambda url: n(_open_safe_url(url)))
-    self.Ui.textBrowser_log_main_2.anchorClicked.connect(lambda url: n(_open_safe_url(url)))
-    self.Ui.textBrowser_net_main.anchorClicked.connect(lambda url: n(_open_safe_url(url)))
     # endregion
 
     # region 控件更新
-    self.main_logs_show.connect(self.Ui.textBrowser_log_main.append)
-    self.main_logs_clear.connect(self.Ui.textBrowser_log_main.clear)
-    self.req_logs_clear.connect(self.Ui.textBrowser_log_main_2.clear)
-    self.main_req_logs_show.connect(self.Ui.textBrowser_log_main_2.append)
-    self.net_logs_show.connect(self.Ui.textBrowser_net_main.append)
     self.set_javdb_cookie.connect(self.Ui.plainTextEdit_cookie_javdb.setPlainText)
     self.set_javdb_status.connect(self.Ui.label_javdb_cookie_result.setText)
     self.set_fc2ppvdb_status.connect(self.Ui.label_fc2ppvdb_cookie_result.setText)
@@ -327,6 +305,21 @@ def Init_Singal(self: "MyMAinWindow"):
     self.pushButton_find_missing_number.connect(self.Ui.pushButton_find_missing_number.setText)
     self.label_result.connect(self.Ui.label_result.setText)
     self.label_show_version.connect(self.Ui.label_show_version.setText)  # endregion
+
+    _setup_log_views(self)
+
+
+def _setup_log_views(self: "MyMAinWindow"):
+    """日志视图初始化: 注入日志目录与主题。"""
+    log_dir = manager.data_folder / "Log"
+    for view in (self.Ui.log_view_main, self.Ui.log_view_request, self.Ui.log_view_net):
+        view.set_log_dir(log_dir)
+        view.set_dark(self.dark_mode)
+
+
+def refresh_log_views_config(self: "MyMAinWindow"):
+    """按配置刷新日志视图开关, 配置加载或切换后调用。"""
+    self.Ui.log_view_request.set_enabled(manager.config.show_web_log)
 
 
 def Init_QSystemTrayIcon(self: "MyMAinWindow"):
