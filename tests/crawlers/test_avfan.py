@@ -3,11 +3,13 @@ import re
 import pytest
 from parsel import Selector
 
+from mdcx.config.manager import manager
 from mdcx.config.models import Website
 from mdcx.crawlers.avfan import (
     AvfanCrawler,
     AvfanParser,
     card_number,
+    is_login_page,
     movie_url,
     normalize_number,
     parse_gallery,
@@ -505,3 +507,48 @@ async def test_run_tolerates_missing_fields():
         assert getattr(data, field) == [], field
     assert data.publisher == ""
     assert data.image_download is False
+
+
+def test_is_login_page_distinguishes_sign_in_and_content_pages():
+    # 登录页带密码框与 sessions 表单, 正常搜索页/详情页不含这些特征
+    assert is_login_page(Selector(text=LOGIN_HTML)) is True
+    assert is_login_page(Selector(text=SEARCH_HTML)) is False
+    assert is_login_page(Selector(text=DETAIL_HTML)) is False
+
+
+def test_headers_include_avfan_cookie(monkeypatch):
+    crawler = AvfanCrawler(client=FakeAvfanClient())
+
+    monkeypatch.setattr(manager.config, "avfan", "", raising=False)
+    assert "cookie" not in (crawler._get_headers(None) or {})
+
+    monkeypatch.setattr(manager.config, "avfan", "sess_af=abc; cf_clearance=def", raising=False)
+    headers = crawler._get_headers(None) or {}
+    assert headers["cookie"] == "sess_af=abc; cf_clearance=def"
+    assert headers["Accept-Language"].startswith("zh-CN")
+
+
+@pytest.mark.asyncio
+async def test_run_reports_login_required_when_search_redirected_to_sign_in(monkeypatch):
+    # 未配置 cookie 时搜索被 302 到登录页, 应给出明确的填写 cookie 提示
+    monkeypatch.setattr(manager.config, "avfan", "", raising=False)
+    crawler = AvfanCrawler(client=FakeAvfanClient(search_html=LOGIN_HTML))
+
+    response = await crawler.run(make_input("SONE-535"))
+
+    assert response.data is None
+    error = str(response.debug_info.error)
+    assert "需要登录" in error
+    assert "avfan cookie" in error
+
+
+@pytest.mark.asyncio
+async def test_run_reports_cookie_expired_when_search_page_is_login_with_cookie(monkeypatch):
+    # 已配置 cookie 却仍落到登录页, 说明 cookie 失效
+    monkeypatch.setattr(manager.config, "avfan", "sess_af=abc", raising=False)
+    crawler = AvfanCrawler(client=FakeAvfanClient(search_html=LOGIN_HTML))
+
+    response = await crawler.run(make_input("SONE-535"))
+
+    assert response.data is None
+    assert "cookie 已失效" in str(response.debug_info.error)

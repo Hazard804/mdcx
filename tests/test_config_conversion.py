@@ -250,6 +250,16 @@ def test_old_config_gets_default_skip_failed_files():
     assert config.skip_failed_files is True
 
 
+def test_old_config_gets_default_avfan_cookie():
+    """avfan 新增 cookie 字段后, 旧配置没有该字段时按空字符串加载, 不影响已有配置。"""
+    data = {"config_version": 1}
+
+    Config.update(data)
+    config = Config.model_validate(data)
+
+    assert config.avfan == ""
+
+
 def test_skip_failed_files_can_be_disabled():
     data = Config().model_dump(mode="json")
     data["skip_failed_files"] = False

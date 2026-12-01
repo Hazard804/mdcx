@@ -7,7 +7,8 @@
 - 详情: GET /zh-CN/movies/{id}, 常规字段集中在 dl.movie-info, 结构化数据在 ld+json(VideoObject)
 - 图片: covers(封面) 与 samples(剧照) 均在 c1.avfan.com, 匿名可下载; 站点只有横版封面,
   无竖版海报, 由后续裁剪生成
-- 匿名仅能访问有码内容, FC2 / 无码的详情页会 302 到 /zh-CN/sign_in
+- 登录: 搜索接口已要求登录, 匿名访问 GET /zh-CN/search 会 302 到 /zh-CN/sign_in;
+  在设置中填写 avfan cookie 后可正常搜索. 未登录时详情页可能仍可匿名访问, 也可能被拦截
 """
 
 import json
@@ -17,6 +18,7 @@ from urllib.parse import quote, urljoin, urlparse
 
 from parsel import Selector
 
+from ..config.manager import manager
 from ..config.models import Website
 from ..models.types import CrawlerResult
 from .base import BaseCrawler, CralwerException, CrawlerData, DetailPageParser, FieldRes
@@ -25,6 +27,8 @@ BASE_URL = "https://avfan.com"
 # 固定使用简体中文站点, 详情页的字段标签才能稳定匹配
 LANG_PREFIX = "/zh-CN"
 MOVIE_URL_PREFIX = f"{LANG_PREFIX}/movies/"
+# 搜索被登录墙拦截时的提示, 未填写 cookie 与 cookie 失效分开描述
+LOGIN_REQUIRED_HINT = "avfan 搜索需要登录：请在「设置 - 网络」中填写 avfan cookie"
 
 # 详情页路由可能带其它语言前缀, 统一改写为简体中文, 保证 dl.movie-info 的字段名可匹配
 MOVIE_URL_RE = re.compile(
@@ -157,6 +161,25 @@ def actor_names(html: Selector, with_male: bool) -> list[str]:
 def normalize_number(value: str) -> str:
     """归一化番号用于精确比对, 仅忽略大小写与分隔符差异."""
     return re.sub(r"[^0-9A-Z]", "", (value or "").upper())
+
+
+def avfan_cookie() -> str:
+    """当前配置的 avfan cookie, 未配置时返回空字符串."""
+    return str(getattr(manager.config, "avfan", "") or "").strip()
+
+
+def is_login_page(html: Selector) -> bool:
+    """判断是否为登录页.
+
+    未登录访问搜索会被 302 到 /zh-CN/sign_in, 该页有登录表单与密码框;
+    正常搜索页/详情页没有密码框, title 也不含「登录」, 因此不会误判.
+    """
+    page_title = html.xpath("string(//title)").get(default="")
+    return bool(
+        html.xpath("//form[contains(@action,'sessions')]")
+        or html.xpath("//input[@type='password']")
+        or any(key in page_title for key in ("登录", "登入", "Sign in", "Sign In"))
+    )
 
 
 def card_number(card: Selector) -> str:
@@ -345,6 +368,12 @@ class AvfanCrawler(BaseCrawler):
 
     @override
     async def _parse_search_page(self, ctx, html: Selector, search_url: str) -> list[str] | str | None:
+        # 未登录时搜索会被重定向到登录页, 页面没有影片卡片, 这里直接给出明确提示
+        if is_login_page(html):
+            if avfan_cookie():
+                raise CralwerException("avfan 搜索需要登录：cookie 已失效，请在「设置 - 网络」中更新 avfan cookie")
+            raise CralwerException(LOGIN_REQUIRED_HINT)
+
         target = str(ctx.input.number or "").strip().upper()
         target_normalized = normalize_number(target)
         if not target_normalized:
@@ -382,15 +411,14 @@ class AvfanCrawler(BaseCrawler):
     @override
     async def _parse_detail_page(self, ctx, html: Selector, detail_url: str) -> CrawlerData | None:
         if not html.xpath("//dl[contains(@class,'movie-info')]"):
-            # 未登录访问 FC2 / 无码内容会 302 到登录页; 正常页面也可能带登录弹窗, 因此仅在缺信息区块时判定
-            page_title = html.xpath("string(//title)").get(default="")
-            is_login_page = bool(
-                html.xpath("//form[contains(@action,'sessions')]")
-                or html.xpath("//input[@type='password']")
-                or any(key in page_title for key in ("登录", "登入", "Sign in", "Sign In"))
-            )
-            if is_login_page:
-                raise CralwerException("该内容需要登录后查看, 暂不支持匿名刮削")
+            # 无码 / FC2 或未登录访问会 302 到登录页; 正常页面也可能带登录弹窗, 因此仅在缺信息区块时判定
+            if is_login_page(html):
+                if avfan_cookie():
+                    # 已填 cookie 仍落到登录页, 可能是 cookie 过期, 也可能是该内容需要更高的账号权限
+                    raise CralwerException(
+                        "该内容需要登录后查看：avfan cookie 可能已失效或无权限，请在「设置 - 网络」中检查 avfan cookie"
+                    )
+                raise CralwerException("该内容需要登录后查看，请在「设置 - 网络」中填写 avfan cookie")
             raise CralwerException("数据获取失败: 未找到影片信息区块")
         data = await self.parser.parse(ctx, html, external_id=movie_url(detail_url) or detail_url)
         if not data.title:
@@ -401,7 +429,11 @@ class AvfanCrawler(BaseCrawler):
 
     @override
     def _get_headers(self, ctx) -> dict[str, str] | None:
-        return {"Accept-Language": "zh-CN,zh;q=0.9"}
+        headers = {"Accept-Language": "zh-CN,zh;q=0.9"}
+        # 搜索接口已要求登录, 配置了 cookie 才能正常拿到搜索结果
+        if cookie := avfan_cookie():
+            headers["cookie"] = cookie
+        return headers
 
     @override
     async def post_process(self, ctx, res: CrawlerResult) -> CrawlerResult:

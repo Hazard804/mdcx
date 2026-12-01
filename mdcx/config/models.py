@@ -638,6 +638,8 @@ class Config(BaseModel):
     javdb: str = Field(default="", title="Javdb")
     fc2ppvdb: str = Field(default="", title="FC2PPVDB")
     javbus: str = Field(default="", title="Javbus")
+    # avfan 的搜索接口已要求登录, 匿名访问会被 302 到 /zh-CN/sign_in
+    avfan: str = Field(default="", title="Avfan")
     # endregion
 
     # region: Log Settings

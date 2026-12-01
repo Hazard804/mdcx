@@ -917,6 +917,8 @@ def load_config(self: "MyMAinWindow"):
         self.Ui.plainTextEdit_cookie_fc2ppvdb.setPlainText(fc2_cookie)
         # javbus cookie
         self.set_javbus_cookie.emit(manager.config.javbus)
+        # avfan cookie（搜索接口需要登录态）
+        self.set_avfan_cookie.emit(manager.config.avfan)
         # endregion
 
         # region other

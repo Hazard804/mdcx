@@ -80,6 +80,7 @@ from mdcx.utils.file import (
     resolve_success_record_source_sync,
 )
 from mdcx.views.MDCx import Ui_MDCx
+from mdcx.web_async import AsyncWebClient
 
 from ..cut_window import CutWindow
 from .handlers import show_netstatus
@@ -122,6 +123,8 @@ class MyMAinWindow(QMainWindow):
     set_fc2ppvdb_status = pyqtSignal(str)  # fc2ppvdb 检查状态更新
     set_javbus_cookie = pyqtSignal(str)  # 加载javbus cookie文本内容到设置页面
     set_javbus_status = pyqtSignal(str)  # javbus 检查状态更新
+    set_avfan_cookie = pyqtSignal(str)  # 加载avfan cookie文本内容到设置页面
+    set_avfan_status = pyqtSignal(str)  # avfan 检查状态更新
     exec_save_config = pyqtSignal()  # 主线程执行保存配置
     set_label_file_path = pyqtSignal(str)  # 主界面更新路径信息显示
     set_pic_pixmap = pyqtSignal(list, list)  # 主界面显示封面、缩略图
@@ -198,6 +201,7 @@ class MyMAinWindow(QMainWindow):
         self.Ui.setupUi(self)  # 初始化 Ui
         self._bind_system_theme_refresh()
         self._setup_fc2ppvdb_cookie_ui()
+        self._setup_avfan_cookie_ui()
         self._setup_baidu_translate_ui()
         self.cutwindow = CutWindow(self)
         self.preview_image_loader = PreviewImageLoader(self)
@@ -384,6 +388,100 @@ class MyMAinWindow(QMainWindow):
         self.Ui.label_fc2ppvdb_cookie_result.setObjectName("label_fc2ppvdb_cookie_result")
         self.Ui.horizontalLayout_fc2ppvdb_cookie.addWidget(self.Ui.label_fc2ppvdb_cookie_result)
         self.Ui.gridLayout_10.addLayout(self.Ui.horizontalLayout_fc2ppvdb_cookie, 5, 1, 1, 1)
+
+    def _setup_avfan_cookie_ui(self):
+        """在 cookie 分组末尾追加 avfan cookie 输入框.
+
+        avfan 的搜索接口已要求登录, 未配置 cookie 时搜索会被 302 到登录页, 只能拿到空结果.
+        """
+        delta_y = 140
+        group_geo = self.Ui.groupBox_10.geometry()
+        old_group_bottom = group_geo.y() + group_geo.height()
+        self.Ui.groupBox_10.setGeometry(group_geo.x(), group_geo.y(), group_geo.width(), group_geo.height() + delta_y)
+        content_geo = self.Ui.scrollAreaWidgetContents_wangluo.geometry()
+        self.Ui.scrollAreaWidgetContents_wangluo.setGeometry(
+            content_geo.x(),
+            content_geo.y(),
+            content_geo.width(),
+            content_geo.height() + delta_y,
+        )
+        # 与 fc2ppvdb 同样的处理: 把 cookie 分组下方的控件整体下移, 避免遮挡
+        for child in self.Ui.scrollAreaWidgetContents_wangluo.children():
+            if not isinstance(child, QWidget) or child is self.Ui.groupBox_10:
+                continue
+            child_geo = child.geometry()
+            if child_geo.y() >= old_group_bottom:
+                child.setGeometry(
+                    child_geo.x(),
+                    child_geo.y() + delta_y,
+                    child_geo.width(),
+                    child_geo.height(),
+                )
+        grid_geo = self.Ui.gridLayoutWidget_10.geometry()
+        self.Ui.gridLayoutWidget_10.setGeometry(grid_geo.x(), grid_geo.y(), grid_geo.width(), 540)
+        self.Ui.label_75.setGeometry(60, 590, 611, 141)
+        self.Ui.label_get_cookie_url.setGeometry(130, 740, 430, 21)
+        self.Ui.label_7.setGeometry(60, 740, 71, 21)
+
+        self.Ui.label_avfan_cookie = QLabel(self.Ui.gridLayoutWidget_10)
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        sizePolicy.setHorizontalStretch(0)
+        sizePolicy.setVerticalStretch(0)
+        sizePolicy.setHeightForWidth(self.Ui.label_avfan_cookie.sizePolicy().hasHeightForWidth())
+        self.Ui.label_avfan_cookie.setSizePolicy(sizePolicy)
+        self.Ui.label_avfan_cookie.setMinimumSize(130, 30)
+        self.Ui.label_avfan_cookie.setMaximumSize(130, 16777215)
+        self.Ui.label_avfan_cookie.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.Ui.label_avfan_cookie.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTrailing | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.Ui.label_avfan_cookie.setText("avfan：\n（登录状态）")
+        self.Ui.label_avfan_cookie.setObjectName("label_avfan_cookie")
+        self.Ui.gridLayout_10.addWidget(self.Ui.label_avfan_cookie, 6, 0, 1, 1)
+
+        self.Ui.plainTextEdit_cookie_avfan = QPlainTextEdit(self.Ui.gridLayoutWidget_10)
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        sizePolicy.setHorizontalStretch(0)
+        sizePolicy.setVerticalStretch(0)
+        sizePolicy.setHeightForWidth(self.Ui.plainTextEdit_cookie_avfan.sizePolicy().hasHeightForWidth())
+        self.Ui.plainTextEdit_cookie_avfan.setSizePolicy(sizePolicy)
+        self.Ui.plainTextEdit_cookie_avfan.setMinimumSize(400, 80)
+        self.Ui.plainTextEdit_cookie_avfan.setStyleSheet(
+            " border: 1px solid rgba(0,0,0, 50);\n"
+            "                                border-radius: 1px;\n"
+            '                                font: "Courier";'
+        )
+        self.Ui.plainTextEdit_cookie_avfan.setPlaceholderText("avfan 搜索需要登录，请填写登录后的 cookie")
+        self.Ui.plainTextEdit_cookie_avfan.setObjectName("plainTextEdit_cookie_avfan")
+        self.Ui.gridLayout_10.addWidget(self.Ui.plainTextEdit_cookie_avfan, 6, 1, 1, 1)
+
+        self.Ui.horizontalLayout_avfan_cookie = QHBoxLayout()
+        self.Ui.horizontalLayout_avfan_cookie.setObjectName("horizontalLayout_avfan_cookie")
+        self.Ui.pushButton_check_avfan_cookie = QPushButton(self.Ui.gridLayoutWidget_10)
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        sizePolicy.setHorizontalStretch(0)
+        sizePolicy.setVerticalStretch(0)
+        sizePolicy.setHeightForWidth(self.Ui.pushButton_check_avfan_cookie.sizePolicy().hasHeightForWidth())
+        self.Ui.pushButton_check_avfan_cookie.setSizePolicy(sizePolicy)
+        self.Ui.pushButton_check_avfan_cookie.setText("检查cookie")
+        self.Ui.pushButton_check_avfan_cookie.setObjectName("pushButton_check_avfan_cookie")
+        self.Ui.horizontalLayout_avfan_cookie.addWidget(self.Ui.pushButton_check_avfan_cookie)
+
+        self.Ui.label_avfan_cookie_result = QLabel(self.Ui.gridLayoutWidget_10)
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        sizePolicy.setHorizontalStretch(0)
+        sizePolicy.setVerticalStretch(0)
+        sizePolicy.setHeightForWidth(self.Ui.label_avfan_cookie_result.sizePolicy().hasHeightForWidth())
+        self.Ui.label_avfan_cookie_result.setSizePolicy(sizePolicy)
+        self.Ui.label_avfan_cookie_result.setMinimumSize(0, 0)
+        self.Ui.label_avfan_cookie_result.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.Ui.label_avfan_cookie_result.setText("")
+        self.Ui.label_avfan_cookie_result.setAlignment(
+            Qt.AlignmentFlag.AlignLeading | Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.Ui.label_avfan_cookie_result.setObjectName("label_avfan_cookie_result")
+        self.Ui.horizontalLayout_avfan_cookie.addWidget(self.Ui.label_avfan_cookie_result)
+        self.Ui.gridLayout_10.addLayout(self.Ui.horizontalLayout_avfan_cookie, 7, 1, 1, 1)
 
     def _setup_baidu_translate_ui(self):
         delta_y = 70
@@ -3160,6 +3258,64 @@ class MyMAinWindow(QMainWindow):
         self.show_log_text(tips.replace("❌", " ❌ JavBus").replace("✅", " ✅ JavBus"))
         self.set_javbus_status.emit(tips)
         # self.Ui.pushButton_check_javbus_cookie.setEnabled(True)
+        return tips
+
+    # avfan cookie: 搜索接口已要求登录, 用首页是否出现登出入口判断登录态
+    def pushButton_check_avfan_cookie_clicked(self):
+        input_cookie = self.Ui.plainTextEdit_cookie_avfan.toPlainText().strip()
+        if not input_cookie:
+            self.set_avfan_status.emit("❌ 未填写 Cookie，无法搜索")
+            self.show_log_text(" ❌ AVFan 未填写 Cookie，可在「设置」-「网络」添加！")
+            return
+        self.set_avfan_status.emit("⏳ 正在检测中...")
+        try:
+            t = threading.Thread(target=self._check_avfan_cookie, args=(input_cookie,))
+            t.start()
+        except Exception:
+            signal_qt.show_traceback_log(traceback.format_exc())
+
+    def _check_avfan_cookie(self, input_cookie: str):
+        tips = "✅ 连接正常！"
+        headers = {"Accept-Language": "zh-CN,zh;q=0.9", "cookie": input_cookie}
+        avfan_url = manager.config.get_site_url(Website.AVFAN, "https://avfan.com") + "/zh-CN"
+
+        async def probe() -> tuple[str | None, str]:
+            # 必须用独立客户端: 全局 client 的 cookie jar 会残留上一次的登录态, 直接复用它会让无效 cookie 也显示为已登录
+            client = AsyncWebClient(
+                proxy=manager.config.proxy if manager.config.use_proxy else None,
+                retry=manager.config.retry,
+                timeout=manager.config.timeout,
+                cf_bypass_url=manager.config.cf_bypass_url,
+                cf_bypass_proxy=manager.config.cf_bypass_proxy,
+            )
+            try:
+                return await client.get_text(avfan_url, headers=headers)
+            finally:
+                await client.close()
+
+        try:
+            response, error = executor.run(probe())
+            if response is None:
+                tips = f"❌ 连接失败！请检查网络或代理设置！ {error}"
+            elif "/sign_out" in response:
+                # 页面出现登出入口, 说明站点认可了这份 cookie
+                tips = (
+                    "✅ 连接正常！Cookie 已保存！"
+                    if manager.config.avfan != input_cookie
+                    else "✅ 连接正常！Cookie 有效！"
+                )
+            elif "/sign_in" in response:
+                tips = "❌ Cookie 无效或已失效！页面仍是未登录状态"
+            else:
+                # 站点结构变化时宁可提示不确定, 也不要误判为有效或失效
+                tips = "⚠️ 未识别到登录状态，请确认 cookie 是否完整"
+        except Exception as e:
+            tips = f"❌ 连接失败！请检查网络或代理设置！ {e}"
+
+        if tips.startswith("✅") and manager.config.avfan != input_cookie:
+            self.exec_save_config.emit()
+        self.show_log_text(tips.replace("❌", " ❌ AVFan").replace("✅", " ✅ AVFan"))
+        self.set_avfan_status.emit(tips)
         return tips
 
     # endregion

@@ -38,6 +38,11 @@ RUNTIME_CREATED = {
     "label_fc2ppvdb_cookie_result",
     "plainTextEdit_cookie_fc2ppvdb",
     "pushButton_check_fc2ppvdb_cookie",
+    "horizontalLayout_avfan_cookie",
+    "label_avfan_cookie",
+    "label_avfan_cookie_result",
+    "plainTextEdit_cookie_avfan",
+    "pushButton_check_avfan_cookie",
 }
 
 # QApplication 必须在整个测试会话内保持存活: mdcx.signals 里的 QObject 绑定在它上面,
