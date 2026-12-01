@@ -1764,21 +1764,46 @@ class MyMAinWindow(QMainWindow):
             signal_qt.show_traceback_log(item.text(0) + ": No info!")
 
     def _check_main_file_path(self):
+        """
+        校验当前操作是否有可用的目标文件.
+
+        每次调用都重新根据选中项计算路径, 不沿用上一次的结果, 避免对已失效的旧路径操作.
+        未选中、选中项缺少路径、文件已被移动/删除是三种不同状态, 分别提示, 便于用户判断.
+        """
         selected_entries = self._get_selected_entries()
         if len(selected_entries) > 1:
             QMessageBox.about(self, "选择过多", "请只选择一个项目后再使用！！")
             signal_qt.show_scrape_info(f"💡 请只选择一个项目后再使用！{get_current_time()}")
             return False
-        if len(selected_entries) == 1:
-            _, show_name, show_data, file_path = selected_entries[0]
-            self.show_name = show_name
-            self.set_main_info(show_data)
-            self.file_main_open_path = file_path
 
-        if self.file_main_open_path == Path() or not self.file_main_open_path.is_file():
-            QMessageBox.about(self, "没有目标文件", "请刮削后再使用！！")
-            signal_qt.show_scrape_info(f"💡 请刮削后使用！{get_current_time()}")
+        if not selected_entries:
+            self.file_main_open_path = Path()
+            QMessageBox.about(self, "没有选中文件", "请先在右侧列表中选择一个文件！！")
+            signal_qt.show_scrape_info(f"💡 请先选择一个文件！{get_current_time()}")
             return False
+
+        _, show_name, show_data, file_path = selected_entries[0]
+
+        if file_path == Path():
+            # Path() 代表没有有效路径, 与「文件已被移动」不是同一种状态
+            self.file_main_open_path = Path()
+            QMessageBox.about(self, "缺少文件路径", "选中项没有可用的文件路径，请重新扫描目录！！")
+            signal_qt.show_scrape_info(f"💡 选中项缺少文件路径，请重新扫描目录！{get_current_time()}")
+            return False
+
+        if not file_path.is_file():
+            self.file_main_open_path = file_path
+            QMessageBox.about(
+                self,
+                "文件已不存在",
+                f"文件已不存在，可能已被移动或删除：\n{file_path}\n\n请重新扫描目录后再操作。",
+            )
+            signal_qt.show_scrape_info(f"💡 文件已不存在，请重新扫描目录！{get_current_time()}")
+            return False
+
+        self.show_name = show_name
+        self.set_main_info(show_data)
+        self.file_main_open_path = file_path
         return True
 
     def main_play_click(self):

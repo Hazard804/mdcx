@@ -124,10 +124,37 @@ async def creat_folder(
         return False
 
 
+async def _align_final_path(file_info: FileInfo, file_path: Path, file_new_path: Path) -> None:
+    """
+    不需要移动视频时, 把 FileInfo 的路径对齐到磁盘上真实存在的最终位置.
+
+    典型场景: creat_folder 判定目标文件已存在且与源文件相同(同名/大小写差异/硬链接),
+    此时文件其实已在最终路径上, 但若不回写 file_info.file_path, 后续播放、重新刮削、
+    删除等操作仍会拿旧路径去判断, 从而提示「没有目标文件」.
+    """
+    if not file_new_path or file_new_path == file_path:
+        return
+    if not await aiofiles.os.path.exists(file_new_path):
+        return
+
+    if await aiofiles.os.path.exists(file_path):
+        try:
+            if not os.path.samefile(file_path, file_new_path):
+                # 目标是另一个真实存在的文件, 不能把路径指过去
+                return
+        except OSError:
+            return
+
+    file_info.file_path = file_new_path
+    file_info.folder_path = file_new_path.parent
+    LogBuffer.log().write(f"\n 🟡 视频路径已对齐到最终位置: {file_new_path}")
+
+
 async def move_movie(other: OtherInfo, file_info: FileInfo, file_path: Path, file_new_path: Path) -> bool:
     # 明确不需要移动的，直接返回
     if other.dont_move_movie:
-        LogBuffer.log().write(f"\n 🍀 Movie done! \n 🙉 [Movie] {file_path}")
+        await _align_final_path(file_info, file_path, file_new_path)
+        LogBuffer.log().write(f"\n 🍀 Movie done! \n 🙉 [Movie] {file_info.file_path}")
         return True
 
     # 明确要删除自己的，删除后返回
