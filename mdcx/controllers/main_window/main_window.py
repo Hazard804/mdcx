@@ -813,7 +813,7 @@ class MyMAinWindow(QMainWindow):
             self.preview_image_loader.shutdown()
         if hasattr(self, "tray_icon"):
             self.tray_icon.hide()
-        signal_qt.show_traceback_log("\n\n\n\n************ 程序正常退出！************\n")
+        signal_qt.show_log_text("\n\n\n\n************ 程序正常退出！************\n")
         _stop_log_sink()  # 退出前把缓冲区里的日志刷盘
         os._exit(0)
 
@@ -894,7 +894,6 @@ class MyMAinWindow(QMainWindow):
             t.start()  # 启动线程,即让线程开始执行
         except Exception:
             signal_qt.show_traceback_log(traceback.format_exc())
-            signal_qt.show_log_text(traceback.format_exc())
 
     def _show_version_thread(self):
         version_info = f"基于 MDC-GUI 修改 当前版本: {self.localversion}"
@@ -926,7 +925,6 @@ class MyMAinWindow(QMainWindow):
             t.start()  # 启动线程,即让线程开始执行
         except Exception:
             signal_qt.show_traceback_log(traceback.format_exc())
-            signal_qt.show_log_text(traceback.format_exc())
 
     # endregion
 
@@ -1079,7 +1077,6 @@ class MyMAinWindow(QMainWindow):
             Flags.again_dic.clear()
         except Exception:
             signal_qt.show_traceback_log(traceback.format_exc())
-            signal_qt.show_log_text(traceback.format_exc())
         finally:
             signal_qt.stop = False
         print(threading.enumerate())
@@ -1099,12 +1096,12 @@ class MyMAinWindow(QMainWindow):
         signal_qt.show_log_text(
             f"\n ⛔️ {get_current_time()} 已停止添加新的刮削任务，正在停止已在运行的任务线程（{Flags.total_kills}）..."
         )
-        signal_qt.show_traceback_log(f"⛔️ 正在停止正在运行的任务线程 ({Flags.total_kills}) ...")
+        signal_qt.show_log_text(f"⛔️ 正在停止正在运行的任务线程 ({Flags.total_kills}) ...")
         i = 0
         for each in self.threads_list:
             i += 1
-            signal_qt.show_traceback_log(f"正在停止线程: {i}/{Flags.total_kills} {each.name} ...")
-        signal_qt.show_traceback_log(
+            signal_qt.show_log_text(f"正在停止线程: {i}/{Flags.total_kills} {each.name} ...")
+        signal_qt.show_log_text(
             "线程正在停止中，请稍后...\n 🍯 停止时间与线程数量及线程正在执行的任务有关，比如正在执行网络请求、文件下载等IO操作时，需要等待其释放资源。。。\n"
         )
         signal_qt.stop = True
@@ -1115,7 +1112,6 @@ class MyMAinWindow(QMainWindow):
 
         self.stop_used_time = get_used_time(start_time)
         signal_qt.show_log_text(f" 🕷 {get_current_time()} 已停止线程：{Flags.total_kills}/{Flags.total_kills}")
-        signal_qt.show_traceback_log(f"所有线程已停止！！！({self.stop_used_time}s)\n ⛔️ 刮削已手动停止！\n")
         signal_qt.show_log_text(f" ⛔️ {get_current_time()} 所有线程已停止！({self.stop_used_time}s)")
         thread_remain_list = []
         [thread_remain_list.append(t.name) for t in threading.enumerate()]  # 剩余线程名字列表
@@ -1771,7 +1767,7 @@ class MyMAinWindow(QMainWindow):
             if not self.Ui.widget_nfo.isHidden():
                 self._show_nfo_info()
         except Exception:
-            signal_qt.show_traceback_log(item.text(0) + ": No info!")
+            signal_qt.show_log_text(" ⚠ " + item.text(0) + ": No info!")
 
     def _check_main_file_path(self):
         """
@@ -2366,7 +2362,6 @@ class MyMAinWindow(QMainWindow):
             executor.submit(newtdisk_creat_symlink(self.Ui.checkBox_copy_netdisk_nfo.isChecked()))
         except Exception:
             signal_qt.show_traceback_log(traceback.format_exc())
-            signal_qt.show_log_text(traceback.format_exc())
 
     # 工具-检查番号
     def pushButton_find_missing_number_clicked(self):
@@ -2467,7 +2462,6 @@ class MyMAinWindow(QMainWindow):
                 t.start()  # 启动线程,即让线程开始执行
             except Exception:
                 signal_qt.show_traceback_log(traceback.format_exc())
-                signal_qt.show_log_text(traceback.format_exc())
 
     def _move_file_thread(self):
         signal_qt.change_buttons_status.emit()
@@ -2725,7 +2719,6 @@ class MyMAinWindow(QMainWindow):
             executor.submit(check_and_clean_files())
         except Exception:
             signal_qt.show_traceback_log(traceback.format_exc())
-            signal_qt.show_log_text(traceback.format_exc())
 
     # 设置-字幕 为所有视频中的无字幕视频添加字幕
     def pushButton_add_sub_for_all_video_clicked(self):
@@ -2734,7 +2727,6 @@ class MyMAinWindow(QMainWindow):
             executor.submit(add_sub_for_all_video())
         except Exception:
             signal_qt.show_traceback_log(traceback.format_exc())
-            signal_qt.show_log_text(traceback.format_exc())
 
     # region 设置-下载
     # 为所有视频中的创建/删除剧照附加内容
@@ -2743,14 +2735,14 @@ class MyMAinWindow(QMainWindow):
         try:
             executor.submit(add_del_extras("add"))
         except Exception:
-            signal_qt.show_log_text(traceback.format_exc())
+            signal_qt.show_traceback_log(traceback.format_exc())
 
     def pushButton_del_all_extras_clicked(self):
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
         try:
             executor.submit(add_del_extras("del"))
         except Exception:
-            signal_qt.show_log_text(traceback.format_exc())
+            signal_qt.show_traceback_log(traceback.format_exc())
 
     # 为所有视频中的创建/删除剧照副本
     def pushButton_add_all_extrafanart_copy_clicked(self):
@@ -2759,7 +2751,7 @@ class MyMAinWindow(QMainWindow):
         try:
             executor.submit(add_del_extrafanart_copy("add"))
         except Exception:
-            signal_qt.show_log_text(traceback.format_exc())
+            signal_qt.show_traceback_log(traceback.format_exc())
 
     def pushButton_del_all_extrafanart_copy_clicked(self):
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
@@ -2767,7 +2759,7 @@ class MyMAinWindow(QMainWindow):
         try:
             executor.submit(add_del_extrafanart_copy("del"))
         except Exception:
-            signal_qt.show_log_text(traceback.format_exc())
+            signal_qt.show_traceback_log(traceback.format_exc())
 
     # 为所有视频中的创建/删除主题视频
     def pushButton_add_all_theme_videos_clicked(self):
@@ -2775,14 +2767,14 @@ class MyMAinWindow(QMainWindow):
         try:
             executor.submit(add_del_theme_videos("add"))
         except Exception:
-            signal_qt.show_log_text(traceback.format_exc())
+            signal_qt.show_traceback_log(traceback.format_exc())
 
     def pushButton_del_all_theme_videos_clicked(self):
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
         try:
             executor.submit(add_del_theme_videos("del"))
         except Exception:
-            signal_qt.show_log_text(traceback.format_exc())
+            signal_qt.show_traceback_log(traceback.format_exc())
 
     # endregion
 
@@ -2794,7 +2786,7 @@ class MyMAinWindow(QMainWindow):
         try:
             executor.submit(update_emby_actor_info())
         except Exception:
-            signal_qt.show_log_text(traceback.format_exc())
+            signal_qt.show_traceback_log(traceback.format_exc())
 
     # 设置-演员 补全演员头像按钮
     def pushButton_add_actor_pic_clicked(self):
@@ -2803,7 +2795,7 @@ class MyMAinWindow(QMainWindow):
         try:
             executor.submit(update_emby_actor_photo())
         except Exception:
-            signal_qt.show_log_text(traceback.format_exc())
+            signal_qt.show_traceback_log(traceback.format_exc())
 
     # 设置-演员 补全演员头像按钮 kodi
     def pushButton_add_actor_pic_kodi_clicked(self):
@@ -2812,7 +2804,7 @@ class MyMAinWindow(QMainWindow):
         try:
             executor.submit(creat_kodi_actors(True))
         except Exception:
-            signal_qt.show_log_text(traceback.format_exc())
+            signal_qt.show_traceback_log(traceback.format_exc())
 
     # 设置-演员 清除演员头像按钮 kodi
     def pushButton_del_actor_folder_clicked(self):
@@ -2820,7 +2812,7 @@ class MyMAinWindow(QMainWindow):
         try:
             executor.submit(creat_kodi_actors(False))
         except Exception:
-            signal_qt.show_log_text(traceback.format_exc())
+            signal_qt.show_traceback_log(traceback.format_exc())
 
     # 设置-演员 查看演员列表按钮
     def pushButton_show_pic_actor_clicked(self):
@@ -2828,7 +2820,7 @@ class MyMAinWindow(QMainWindow):
         try:
             executor.submit(show_emby_actor_list(self.Ui.comboBox_pic_actor.currentIndex()))
         except Exception:
-            signal_qt.show_log_text(traceback.format_exc())
+            signal_qt.show_traceback_log(traceback.format_exc())
 
     # endregion
 
@@ -3026,7 +3018,6 @@ class MyMAinWindow(QMainWindow):
             t.start()  # 启动线程,即让线程开始执行
         except Exception:
             signal_qt.show_traceback_log(traceback.format_exc())
-            signal_qt.show_log_text(traceback.format_exc())
 
     def _check_javdb_cookie(self, input_cookie: str):
         tips = "❌ 未填写 Cookie，影响 FC2 刮削！"
@@ -3078,7 +3069,7 @@ class MyMAinWindow(QMainWindow):
                         self.exec_save_config.emit()
         except Exception as e:
             tips = f"❌ 连接失败！请检查网络或代理设置！ {e}"
-            signal_qt.show_traceback_log(tips)
+            signal_qt.show_log_text(tips)
         if input_cookie:
             self.set_javdb_status.emit(tips)
             # self.Ui.pushButton_check_javdb_cookie.setEnabled(True)
@@ -3098,7 +3089,6 @@ class MyMAinWindow(QMainWindow):
             t.start()  # 启动线程,即让线程开始执行
         except Exception:
             signal_qt.show_traceback_log(traceback.format_exc())
-            signal_qt.show_log_text(traceback.format_exc())
 
     def _check_fc2ppvdb_cookie(self, input_cookie: str):
         tips = "❌ 未填写 Cookie"
@@ -3143,7 +3133,6 @@ class MyMAinWindow(QMainWindow):
             t.start()  # 启动线程,即让线程开始执行
         except Exception:
             signal_qt.show_traceback_log(traceback.format_exc())
-            self.show_log_text(traceback.format_exc())
 
     def _check_javbus_cookie(self, input_cookie: str):
         # self.Ui.pushButton_check_javbus_cookie.setEnabled(False)

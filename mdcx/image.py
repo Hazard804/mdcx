@@ -113,7 +113,7 @@ class PreviewImageLoader(QObject):
         try:
             poster_image, thumb_image = future.result()
         except Exception:
-            signal.show_log_text(traceback.format_exc())
+            signal.show_traceback_log(traceback.format_exc())
             poster_image = _preview_placeholder(True, "加载失败")
             thumb_image = _preview_placeholder(False, "加载失败")
         self.loaded.emit(request_id, poster_image, thumb_image)
@@ -170,7 +170,7 @@ class PreviewImageLoader(QObject):
             self._cache.put(key, entry)
             return [True, image, msg, target_size.width(), target_size.height()]
         except Exception:
-            signal.show_log_text(traceback.format_exc())
+            signal.show_traceback_log(traceback.format_exc())
             return _preview_placeholder(poster, "加载失败")
 
 
@@ -207,7 +207,7 @@ async def get_pixmap(pic_path: Path, poster=True, pic_from=""):
             return [False, "", "封面图损坏", 156, 220]
         return [False, "", "缩略图损坏", 328, 220]
     except Exception:
-        signal.show_log_text(traceback.format_exc())
+        signal.show_traceback_log(traceback.format_exc())
         return [False, "", "加载失败", 156, 220]
 
 
@@ -243,7 +243,6 @@ def cut_pic(pic_path: Path):
         img_new_png.save(pic_path, quality=95, subsampling=0)
     except Exception:
         signal.show_traceback_log(traceback.format_exc())
-        signal.show_log_text(traceback.format_exc())
     finally:
         if img_new_png:
             img_new_png.close()

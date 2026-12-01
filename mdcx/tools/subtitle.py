@@ -129,7 +129,6 @@ async def add_sub_for_all_video() -> None:
             start_new_scrape(FileMode.Default, movie_list=list3)
     except Exception:
         signal.show_traceback_log(traceback.format_exc())
-        signal.show_log_text(traceback.format_exc())
     finally:
         if not rescrape_started:
             signal.reset_buttons_status.emit()

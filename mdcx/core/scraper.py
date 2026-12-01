@@ -245,7 +245,6 @@ class Scraper:
             await self._run_tasks_with_limit(movie_list, task_count, thread_number)
             if Flags.scrape_done < task_count and not (signal.stop or Flags.stop_requested):
                 message = f"刮削异常提前结束：已完成 {Flags.scrape_done}/{task_count}，剩余 {task_count - Flags.scrape_done} 个任务未执行"
-                signal.show_traceback_log(message)
                 signal.show_log_text(f" 🔴 {message}")
                 raise UnexpectedScrapeCancellation(message)
             signal.label_result.emit(f" 刮削中：0 成功：{Flags.succ_count} 失败：{Flags.fail_count}")
@@ -265,9 +264,6 @@ class Scraper:
         average_time = str(round((end_time - Flags.start_time) / task_count, 2)) if task_count else used_time
         signal.exec_set_processbar.emit(0)
         signal.set_label_file_path.emit(f"🎉 恭喜！全部刮削完成！共 {task_count} 个文件！用时 {used_time} 秒")
-        signal.show_traceback_log(
-            f"🎉 All finished!!! Total {task_count} , Success {Flags.succ_count} , Failed {Flags.fail_count} "
-        )
         signal.show_log_text(
             f" 🎉🎉🎉 All finished!!! Total {task_count} , Success {Flags.succ_count} , Failed {Flags.fail_count} "
         )
@@ -409,7 +405,6 @@ class Scraper:
                 Flags.json_get_status[origin_number] = False
             self._check_stop(show_name)
             signal.show_traceback_log(traceback.format_exc())
-            signal.show_log_text(traceback.format_exc())
             LogBuffer.error().write("scrape file error: " + str(e))
             LogBuffer.log().write("\n" + traceback.format_exc())
 
@@ -469,8 +464,7 @@ class Scraper:
         except Exception as e:
             self._check_stop(show_name)
             signal.show_traceback_log(traceback.format_exc())
-            signal.show_log_text(traceback.format_exc())
-            signal.show_log_text(str(e))
+            signal.show_log_text(f" 🔴 {e}")
 
         # 显示刮削结果
         try:
@@ -500,8 +494,7 @@ class Scraper:
         except Exception as e:
             self._check_stop(show_name)
             signal.show_traceback_log(traceback.format_exc())
-            signal.show_log_text(traceback.format_exc())
-            signal.show_log_text(str(e))
+            signal.show_log_text(f" 🔴 {e}")
 
         # 更新剩余任务
         try:
@@ -513,8 +506,7 @@ class Scraper:
         except Exception as e:
             self._check_stop(show_name)
             signal.show_traceback_log(traceback.format_exc())
-            signal.show_log_text(traceback.format_exc())
-            signal.show_log_text(str(e))
+            signal.show_log_text(f" 🔴 {e}")
 
         # 处理间歇刮削
         try:
@@ -546,8 +538,7 @@ class Scraper:
         except Exception as e:
             self._check_stop(show_name)
             signal.show_traceback_log(traceback.format_exc())
-            signal.show_log_text(traceback.format_exc())
-            signal.show_log_text(str(e))
+            signal.show_log_text(f" 🔴 {e}")
 
         LogBuffer.clear_thread()
 
@@ -984,7 +975,6 @@ def start_new_scrape(file_mode: FileMode, movie_list: list[Path] | None = None) 
         executor.submit(scraper.run(file_mode, movie_list))
     except Exception:
         signal.show_traceback_log(traceback.format_exc())
-        signal.show_log_text(traceback.format_exc())
 
 
 def get_remain_list() -> bool:

@@ -37,7 +37,12 @@ class Signals(QObject):
         log_hub.write(CHANNEL_REQUEST, " ".join(str(item) for item in text))
 
     def show_traceback_log(self, text):
-        """异常堆栈: 同时输出到控制台与主日志, 并标记为错误级别。"""
+        """异常堆栈专用入口: 整块强制标记为错误级别。
+
+        普通业务日志请用 :meth:`show_log_text`, 级别会按内容推断。
+        历史上这里有大量误用 (「🔎 遍历待刮削目录」「🎉 全部完成」等都被标成红色),
+        已清理, 并由 tests/test_log_levels.py 守着不再回退。
+        """
         print(text)
         log_hub.write(CHANNEL_MAIN, text, level=LEVEL_ERROR)
 

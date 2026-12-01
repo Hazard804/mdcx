@@ -398,7 +398,6 @@ async def write_nfo(file_info: FileInfo, data: CrawlersResult, nfo_file: Path, o
     except Exception as e:
         LogBuffer.log().write(f"\n 🔴 Nfo failed! \n     {str(e)}")
         signal.show_traceback_log(traceback.format_exc())
-        signal.show_log_text(traceback.format_exc())
         return False
 
 
@@ -593,5 +592,4 @@ async def get_nfo_data(file_path: Path, movie_number: str) -> tuple[CrawlersResu
     info.thumb_path = thumb_path
     info.fanart_path = fanart_path
     LogBuffer.log().write(f"\n 📄 [NFO] {local_nfo_name}")
-    signal.show_traceback_log(f"{number} {json_data.mosaic}")
     return json_data, info

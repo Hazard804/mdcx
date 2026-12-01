@@ -347,7 +347,7 @@ async def movie_lists(ignore_dirs: list[Path], media_type: list[str], movie_path
     skip_list = ["skip", ".skip", ".ignore"]
     not_skip_success = NoEscape.SKIP_SUCCESS_FILE not in manager.config.no_escape
 
-    signal.show_traceback_log("🔎 遍历待刮削目录....")
+    signal.show_log_text("🔎 遍历待刮削目录....")
 
     def task():
         i = 100
@@ -419,11 +419,6 @@ async def movie_lists(ignore_dirs: list[Path], media_type: list[str], movie_path
         found_count = len(total)
         if found_count >= i:
             i = found_count + 100
-            signal.show_traceback_log(
-                f"✅ Found ({found_count})! "
-                f"Skip successfully scraped ({skip}) repeat softlink ({skip_repeat_softlink})! "
-                f"({get_used_time(start_time)}s)... Still searching, please wait... \u3000"
-            )
             signal.show_log_text(
                 f"    {get_current_time()} Found ({found_count})! "
                 f"Skip successfully scraped ({skip}) repeat softlink ({skip_repeat_softlink})! "
@@ -434,11 +429,6 @@ async def movie_lists(ignore_dirs: list[Path], media_type: list[str], movie_path
     total, skip, skip_repeat_softlink = await asyncio.to_thread(task)
 
     total.sort()
-    signal.show_traceback_log(
-        f"🎉 Done!!! Found ({len(total)})! "
-        f"Skip successfully scraped ({skip}) repeat softlink ({skip_repeat_softlink})! "
-        f"({get_used_time(start_time)}s) \u3000"
-    )
     signal.show_log_text(
         f"    Done!!! Found ({len(total)})! "
         f"Skip successfully scraped ({skip}) repeat softlink ({skip_repeat_softlink})! "
@@ -467,7 +457,6 @@ async def get_movie_list(file_mode: FileMode, movie_path: Path, ignore_dirs: lis
                 movie_list = await movie_lists(ignore_dirs, manager.config.media_type, movie_path)
             except Exception:
                 signal.show_traceback_log(traceback.format_exc())
-                signal.show_log_text(traceback.format_exc())
             count_all = len(movie_list)
             signal.show_log_text(" 📺 Find " + str(count_all) + " movies")
 
@@ -574,7 +563,7 @@ async def newtdisk_creat_symlink(
                         if "symbolic link privilege not held" in str(e):
                             error_info = "   \n没有创建权限，请尝试管理员权限！或按照教程开启用户权限： https://www.jianshu.com/p/0e307bfe8770"
                         signal.show_log_text(f" {total} 🔴 Link failed!{error_info} \n {net_file} ")
-                        signal.show_log_text(traceback.format_exc())
+                        signal.show_traceback_log(traceback.format_exc())
                         fail_num += 1
             return total, copy_num, link_num, skip_num, fail_num
 
@@ -585,7 +574,7 @@ async def newtdisk_creat_symlink(
         )
     except Exception:
         print(traceback.format_exc())
-        signal.show_log_text(traceback.format_exc())
+        signal.show_traceback_log(traceback.format_exc())
 
     signal.show_log_text("================================================================================")
     if from_tool:
@@ -605,7 +594,6 @@ async def move_file_to_failed_folder(failed_folder: Path, file_path: Path, folde
             await aiofiles.os.makedirs(failed_folder)
         except Exception:
             signal.show_traceback_log(traceback.format_exc())
-            signal.show_log_text(traceback.format_exc())
 
     # 获取文件路径
     file_full_name = file_path.name

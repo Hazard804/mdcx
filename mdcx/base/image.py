@@ -163,14 +163,14 @@ async def _add_to_pic(pic_path: Path, img_pic: Image.Image, mark_size: int, coun
         try:  # 图片如果下载不完整时，这里会崩溃，跳过
             img_pic.paste(img_subt, mark_postion, mask=a)
         except Exception:
-            signal.show_log_text(traceback.format_exc())
+            signal.show_traceback_log(traceback.format_exc())
         img_pic = img_pic.convert("RGB")
         temp_pic_path = pic_path.with_suffix(".[MARK].jpg")
         try:
             img_pic.load()
             img_pic.save(temp_pic_path, quality=95, subsampling=0)
         except Exception:
-            signal.show_log_text(traceback.format_exc())
+            signal.show_traceback_log(traceback.format_exc())
         img_subt.close()
         if await check_pic_async(temp_pic_path):
             await move_file_async(temp_pic_path, pic_path)

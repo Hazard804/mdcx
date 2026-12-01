@@ -184,7 +184,6 @@ async def move_movie(other: OtherInfo, file_info: FileInfo, file_path: Path, fil
             else:
                 LogBuffer.log().write(f"\n 🔴 创建软链接失败\n{str(e)}\n 🙉 [Movie] {raw}")
             signal.show_traceback_log(traceback.format_exc())
-            signal.show_log_text(traceback.format_exc())
             return False
 
     # 硬链接模式开时，创建硬链接
@@ -211,7 +210,6 @@ async def move_movie(other: OtherInfo, file_info: FileInfo, file_path: Path, fil
                 )
             LogBuffer.error().write("创建硬链接失败")
             signal.show_traceback_log(traceback.format_exc())
-            signal.show_log_text(traceback.format_exc())
             return False
 
     # 其他情况，就移动文件
@@ -721,9 +719,7 @@ async def get_file_info_v2(file_path: Path, copy_sub: bool = True) -> FileInfo:
         file_show_name += cd_part
 
     except Exception:
-        signal.show_traceback_log(file_path)
         signal.show_traceback_log(traceback.format_exc())
-        signal.show_log_text(traceback.format_exc())
         LogBuffer.log().write("\n" + str(file_path))
         LogBuffer.log().write("\n" + traceback.format_exc())
 
@@ -934,7 +930,7 @@ async def deal_old_files(
             await copy_file_async(p, poster_final_path)
 
     except Exception:
-        signal.show_log_text(traceback.format_exc())
+        signal.show_traceback_log(traceback.format_exc())
 
     # thumb 处理：寻找对应文件放到最终路径上。这样避免刮削失败时，旧的图片被删除
     done_thumb_path = Flags.file_done_dic.get(number, {}).get("thumb")
@@ -983,7 +979,7 @@ async def deal_old_files(
             await copy_file_async(p, thumb_final_path)
 
     except Exception:
-        signal.show_log_text(traceback.format_exc())
+        signal.show_traceback_log(traceback.format_exc())
 
     # fanart 处理：寻找对应文件放到最终路径上。这样避免刮削失败时，旧的图片被删除
     done_fanart_path = Flags.file_done_dic.get(number, {}).get("fanart")
@@ -1032,7 +1028,7 @@ async def deal_old_files(
             await copy_file_async(p, fanart_final_path)
 
     except Exception:
-        signal.show_log_text(traceback.format_exc())
+        signal.show_traceback_log(traceback.format_exc())
 
     # 更新图片地址
     info.poster_path = poster_final_path if poster_exists and done_poster_path_copy else None
@@ -1047,7 +1043,7 @@ async def deal_old_files(
         elif nfo_old_path != nfo_new_path and await aiofiles.os.path.exists(nfo_old_path):
             await move_file_async(nfo_old_path, nfo_new_path)
     except Exception:
-        signal.show_log_text(traceback.format_exc())
+        signal.show_traceback_log(traceback.format_exc())
 
     # trailer
     if trailer_name:  # 预告片名字不含视频文件名
@@ -1136,7 +1132,7 @@ async def deal_old_files(
             elif await aiofiles.os.path.exists(extrafanart_old_path):
                 await move_file_async(extrafanart_old_path, extrafanart_new_path)
         except Exception:
-            signal.show_log_text(traceback.format_exc())
+            signal.show_traceback_log(traceback.format_exc())
 
         # extrafanart副本
         try:
@@ -1148,7 +1144,7 @@ async def deal_old_files(
             elif await aiofiles.os.path.exists(extrafanart_copy_old_path):
                 await move_file_async(extrafanart_copy_old_path, extrafanart_copy_new_path)
         except Exception:
-            signal.show_log_text(traceback.format_exc())
+            signal.show_traceback_log(traceback.format_exc())
 
         # 主题视频
         if await aiofiles.os.path.exists(theme_videos_new_path):

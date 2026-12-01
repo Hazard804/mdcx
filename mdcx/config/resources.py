@@ -25,7 +25,6 @@ class Resources:
             try:
                 self._resources_base = Path(sys._MEIPASS) / "resources"  # type: ignore
             except Exception:
-                signal.show_traceback_log(self._resources_base)
                 signal.show_traceback_log(traceback.format_exc())
         self._userdata_base = manager.data_folder / "userdata"
         self._userdata_base.mkdir(parents=True, exist_ok=True)  # 确保用户数据目录存在
@@ -193,7 +192,6 @@ class Resources:
                 f" {actor_map_local_path} 读取失败！请检查该文件是否存在问题！如需重置请删除该文件！错误信息：\n{str(e)}"
             )
             signal.show_traceback_log(traceback.format_exc())
-            signal.show_log_text(traceback.format_exc())
             self.actor_mapping_data = None
 
     def _get_mark_icon(self):

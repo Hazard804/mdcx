@@ -672,7 +672,7 @@ async def trailer_download(
 
         # 开始下载
         download_files = manager.config.download_files
-        signal.show_traceback_log(f"🍔 {result.number} download trailer... {trailer_url}")
+        signal.show_log_text(f"🍔 {result.number} download trailer... {trailer_url}")
         trailer_file_path_temp = trailer_file_path
         if await aiofiles.os.path.exists(trailer_file_path):
             trailer_file_path_temp = trailer_file_path.with_suffix(".[DOWNLOAD].mp4")
@@ -682,7 +682,7 @@ async def trailer_download(
                 LogBuffer.log().write(
                     f"\n 🍀 Trailer done! ({result.trailer_from} {file_size}/{content_length})({get_used_time(start_time)}s) "
                 )
-                signal.show_traceback_log(f"✅ {result.number} trailer done!")
+                signal.show_log_text(f"✅ {result.number} trailer done!")
                 if trailer_file_path_temp != trailer_file_path:
                     await move_file_async(trailer_file_path_temp, trailer_file_path)
                     await delete_file_async(trailer_file_path_temp)

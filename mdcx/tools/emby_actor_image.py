@@ -143,7 +143,7 @@ async def _upload_actor_photo(url: str, pic_path: Path) -> tuple[bool, str]:
             r, err = await computed.async_client.post_content(url=url, data=content, headers=header, use_proxy=False)
         return r is not None, err
     except Exception as e:
-        signal.show_log_text(traceback.format_exc())
+        signal.show_traceback_log(traceback.format_exc())
         return False, f"上传头像失败: {url} {pic_path} {str(e)}"
 
 
