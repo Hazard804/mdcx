@@ -322,3 +322,58 @@ async def test_get_file_info_does_not_extract_short_number_for_non_suren_prefixe
 
     assert file_info.number == expected_number
     assert file_info.short_number == ""
+
+
+@pytest.mark.asyncio
+async def test_get_file_info_restores_ltx_from_nfo(tmp_path: Path):
+    """#136: 已有 NFO 的 LTX 片重新整理时, 应恢复 -LTX 而不是退化为普通破解。"""
+    video = tmp_path / "MIDV-999.mp4"
+    video.write_bytes(b"")
+    (tmp_path / "MIDV-999.nfo").write_text(
+        """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<movie>
+  <num>MIDV-999</num>
+  <title>[MIDV-999]标题</title>
+  <tag>无码破解</tag>
+  <tag>LTX破解</tag>
+</movie>
+""",
+        encoding="utf-8",
+    )
+
+    old_file_mode = Flags.file_mode
+    Flags.file_mode = FileMode.Default
+    try:
+        file_info = await get_file_info_v2(video, copy_sub=False)
+    finally:
+        Flags.file_mode = old_file_mode
+
+    assert file_info.mosaic == "无码破解"
+    assert file_info.destroyed == "-LTX"
+
+
+@pytest.mark.asyncio
+async def test_get_file_info_keeps_umr_style_for_plain_umr_nfo(tmp_path: Path):
+    """#136: 只有「无码破解」标签的 NFO 不能被误判成 LTX。"""
+    video = tmp_path / "MIDV-998.mp4"
+    video.write_bytes(b"")
+    (tmp_path / "MIDV-998.nfo").write_text(
+        """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<movie>
+  <num>MIDV-998</num>
+  <title>[MIDV-998]标题</title>
+  <tag>无码破解</tag>
+</movie>
+""",
+        encoding="utf-8",
+    )
+
+    old_file_mode = Flags.file_mode
+    Flags.file_mode = FileMode.Default
+    try:
+        file_info = await get_file_info_v2(video, copy_sub=False)
+    finally:
+        Flags.file_mode = old_file_mode
+
+    assert file_info.mosaic == "无码破解"
+    assert file_info.destroyed == manager.config.umr_style

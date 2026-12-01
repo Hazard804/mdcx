@@ -643,7 +643,12 @@ async def get_file_info_v2(file_path: Path, copy_sub: bool = True) -> FileInfo:
                     c_word = cnword_style  # 中文字幕影片后缀
                     has_sub = True
                 if not mosaic:
-                    if ">无码流出</" in nfo_content or ">無碼流出</" in nfo_content:
+                    # LTX 是破解来源标识, 必须优先于普通「无码破解」判断,
+                    # 否则重新整理/裁剪时会被退化成普通破解水印
+                    if ">LTX破解</" in nfo_content:
+                        destroyed = LTX_DESTROYED
+                        mosaic = "无码破解"
+                    elif ">无码流出</" in nfo_content or ">無碼流出</" in nfo_content:
                         leak = leak_style
                         mosaic = "无码流出"
                     elif ">无码破解</" in nfo_content or ">無碼破解</" in nfo_content:
