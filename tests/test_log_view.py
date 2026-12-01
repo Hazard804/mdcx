@@ -257,3 +257,205 @@ def test_last_page_is_clipped_to_snapshot(qapp, tmp_path):
     view._load_page(view._total_pages() - 1)
     assert view._page_index * view._page_size + view.model.rowCount() == total
     view.deleteLater()
+
+
+def test_jump_button_lands_on_true_bottom(qapp):
+    """「N 条新日志」必须落到真正的最后一行。
+
+    回归: 点击会让浮标获得焦点, 表格行布局随之失效, scrollToBottom() 读到的是
+    0 的滚动范围, 结果反而跳到顶部。
+    """
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
+    hub = LogHub()
+    view = _make_view(hub)
+    view.resize(900, 500)
+    view.show()
+    qapp.processEvents()
+
+    for i in range(500):
+        hub.write(CHANNEL_MAIN, f"line {i}")
+    view.pull()
+    qapp.processEvents()
+
+    bar = view.table.verticalScrollBar()
+    assert bar.maximum() > 0
+    bar.setValue(bar.maximum() // 3)
+    qapp.processEvents()
+
+    for i in range(100):
+        hub.write(CHANNEL_MAIN, f"new {i}")
+    view.pull()
+    qapp.processEvents()
+    assert view.jump_button.isVisible()
+    assert not view._is_at_bottom()
+
+    QTest.mouseClick(view.jump_button, Qt.MouseButton.LeftButton, pos=view.jump_button.rect().center())
+    qapp.processEvents()
+
+    assert view.jump_button.isHidden()
+    assert bar.value() == bar.maximum()
+    assert view._is_at_bottom()
+    view.deleteLater()
+
+
+def test_follow_keeps_bottom_after_append(qapp):
+    """跟随模式下来新日志要一直贴底, 不能停在旧的滚动范围。"""
+    hub = LogHub()
+    view = _make_view(hub)
+    view.resize(900, 400)
+    view.show()
+    qapp.processEvents()
+
+    for i in range(300):
+        hub.write(CHANNEL_MAIN, f"line {i}")
+    view.pull()
+    qapp.processEvents()
+    assert view._is_at_bottom()
+
+    for i in range(200):
+        hub.write(CHANNEL_MAIN, f"more {i}")
+    view.pull()
+    qapp.processEvents()
+
+    bar = view.table.verticalScrollBar()
+    assert view._is_at_bottom()
+    assert bar.value() == bar.maximum()
+    view.deleteLater()
+
+
+def test_jump_button_clears_when_scrolled_back_by_hand(qapp):
+    """手动滚回底部后, 浮标与计数必须消失, 不能一直挂着。"""
+    hub = LogHub()
+    view = _make_view(hub)
+    view.resize(900, 400)
+    view.show()
+    qapp.processEvents()
+
+    for i in range(600):
+        hub.write(CHANNEL_MAIN, f"line {i}")
+    view.pull()
+    qapp.processEvents()
+
+    bar = view.table.verticalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    qapp.processEvents()
+    assert view._paused is True
+
+    for i in range(80):
+        hub.write(CHANNEL_MAIN, f"new {i}")
+    view.pull()
+    qapp.processEvents()
+    assert view.jump_button.isVisible()
+
+    bar.setValue(bar.maximum())
+    qapp.processEvents()
+    assert view.jump_button.isHidden()
+    assert view._pending_new == 0
+    assert view._paused is False
+    view.deleteLater()
+
+
+def test_jump_button_restores_follow(qapp):
+    """点浮标就是「我要看最新的」, 跟随要一并恢复。"""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
+    hub = LogHub()
+    view = _make_view(hub)
+    view.resize(900, 400)
+    view.show()
+    qapp.processEvents()
+
+    for i in range(400):
+        hub.write(CHANNEL_MAIN, f"line {i}")
+    view.pull()
+    qapp.processEvents()
+
+    view.follow_check.setChecked(False)
+    bar = view.table.verticalScrollBar()
+    bar.setValue(bar.maximum() // 3)
+    qapp.processEvents()
+
+    for i in range(50):
+        hub.write(CHANNEL_MAIN, f"new {i}")
+    view.pull()
+    qapp.processEvents()
+    assert view.jump_button.isVisible()
+
+    QTest.mouseClick(view.jump_button, Qt.MouseButton.LeftButton, pos=view.jump_button.rect().center())
+    qapp.processEvents()
+    assert view._follow is True
+    assert view.follow_check.isChecked() is True
+    assert view._is_at_bottom()
+    assert view.jump_button.isHidden()
+    view.deleteLater()
+
+
+def test_wheel_at_page_edge_flips_page(qapp, tmp_path):
+    """分页浏览时滚到页边继续滚, 应该接着翻页, 而不是卡住。"""
+    from PyQt6.QtCore import QPoint, QPointF, Qt
+    from PyQt6.QtGui import QWheelEvent
+
+    hub = LogHub()
+    sink = LogFileSink(tmp_path, hub, channels=(CHANNEL_MAIN,))
+    view = _make_view(hub)
+    view.set_log_sink(sink)
+    view.resize(900, 400)
+    view.show()
+    qapp.processEvents()
+
+    for i in range(2000):
+        hub.write(CHANNEL_MAIN, f"L{i:05d}")
+    sink.flush()
+    view._page_size = 200
+    view.browse_all()
+    qapp.processEvents()
+    assert view._page_index == view._total_pages() - 1
+
+    def wheel(delta: int) -> None:
+        event = QWheelEvent(
+            QPointF(10, 10),
+            QPointF(10, 10),
+            QPoint(0, 0),
+            QPoint(0, delta),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        qapp.sendEvent(view.table.viewport(), event)
+
+    view.table.scrollToTop()
+    qapp.processEvents()
+    wheel(120)  # 页顶继续向上
+    qapp.processEvents()
+    assert view._page_index == view._total_pages() - 2
+    assert view._is_at_bottom()  # 上一页停在底部, 视觉上连续
+
+    # 冷却期内不应连翻
+    wheel(120)
+    qapp.processEvents()
+    assert view._page_index == view._total_pages() - 2
+    view.deleteLater()
+
+
+def test_status_marks_paused_following(qapp):
+    hub = LogHub()
+    view = _make_view(hub)
+    view.resize(900, 300)
+    view.show()
+    qapp.processEvents()
+
+    for i in range(300):
+        hub.write(CHANNEL_MAIN, f"line {i}")
+    view.pull()
+    qapp.processEvents()
+    assert "暂停跟随" not in view._status_label.text()
+
+    bar = view.table.verticalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    qapp.processEvents()
+    assert "暂停跟随" in view._status_label.text()
+    view.deleteLater()
