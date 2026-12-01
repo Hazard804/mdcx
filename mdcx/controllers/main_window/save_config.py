@@ -367,6 +367,7 @@ def save_config(self: "MyMAinWindow"):
     # 文件操作设置
     manager.config.success_file_move = self.Ui.radioButton_succ_move_on.isChecked()
     manager.config.failed_file_move = self.Ui.radioButton_fail_move_on.isChecked()
+    manager.config.skip_failed_files = self.Ui.checkBox_skip_failed_files.isChecked()
     manager.config.success_file_rename = self.Ui.radioButton_succ_rename_on.isChecked()
     manager.config.del_empty_folder = self.Ui.radioButton_del_empty_folder_on.isChecked()
     manager.config.show_poster = self.Ui.checkBox_cover.isChecked()

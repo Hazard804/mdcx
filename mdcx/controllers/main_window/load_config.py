@@ -524,6 +524,8 @@ def load_config(self: "MyMAinWindow"):
             (self.Ui.radioButton_fail_move_off, False),
             default=self.Ui.radioButton_fail_move_off,
         )
+        # 跳过本次运行中刮削失败的文件
+        self.Ui.checkBox_skip_failed_files.setChecked(manager.config.skip_failed_files)
         # 成功后重命名文件
         set_radio_buttons(
             manager.config.success_file_rename,

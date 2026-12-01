@@ -240,6 +240,26 @@ def test_old_config_gets_default_amazon_strict_pic_verify():
     assert config.field_priority_try_all_images is False
 
 
+def test_old_config_gets_default_skip_failed_files():
+    """#126: 旧配置没有 skip_failed_files 时按默认值开启加载。"""
+    data = {"config_version": 1}
+
+    Config.update(data)
+    config = Config.model_validate(data)
+
+    assert config.skip_failed_files is True
+
+
+def test_skip_failed_files_can_be_disabled():
+    data = Config().model_dump(mode="json")
+    data["skip_failed_files"] = False
+
+    Config.update(data)
+    config = Config.model_validate(data)
+
+    assert config.skip_failed_files is False
+
+
 def test_frontend_field_priority_fields_include_legacy_configurable_fields():
     assert CrawlerResultFields.ORIGINALTITLE in FIELD_PRIORITY_FIELDS
     assert CrawlerResultFields.ORIGINALPLOT in FIELD_PRIORITY_FIELDS
