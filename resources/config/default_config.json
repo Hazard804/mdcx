@@ -122,6 +122,7 @@
   "soft_link": 1,
   "success_file_move": true,
   "failed_file_move": false,
+  "skip_failed_files": true,
   "success_file_rename": true,
   "del_empty_folder": false,
   "show_poster": true,

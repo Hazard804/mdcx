@@ -2290,8 +2290,11 @@ class MyMAinWindow(QMainWindow):
 
     # 日志页点一键刮削失败列表
     def pushButton_scraper_failed_list_clicked(self):
-        if len(Flags.failed_list) and self.Ui.pushButton_start_cap.text() == "开始":
-            start_new_scrape(FileMode.Default, movie_list=[s[0] for s in Flags.failed_list])
+        # 失败文件已记入本次运行的跳过列表, 手动重刮前先移除, 否则会被跳过逻辑过滤掉
+        failed_paths = [Path(p) for p in Flags.failed_session if Path(p).is_file()]
+        if failed_paths and self.Ui.pushButton_start_cap.text() == "开始":
+            Flags.forget_failed_files(failed_paths)
+            start_new_scrape(FileMode.Default, movie_list=failed_paths)
             self.show_hide_failed_list(False)
 
     # 日志页点另存失败列表
@@ -3343,8 +3346,9 @@ class MyMAinWindow(QMainWindow):
         )
         Flags.file_mode = FileMode.Default
         self.threads_list = []
-        if len(Flags.failed_list):
-            self.Ui.pushButton_scraper_failed_list.setText(f"一键重新刮削当前 {len(Flags.failed_list)} 个失败文件")
+        failed_session_count = len(Flags.failed_session)
+        if failed_session_count:
+            self.Ui.pushButton_scraper_failed_list.setText(f"一键重新刮削本次运行失败的 {failed_session_count} 个文件")
         else:
             self.Ui.pushButton_scraper_failed_list.setText("当有失败任务时，点击可以一键刮削当前失败列表")
 

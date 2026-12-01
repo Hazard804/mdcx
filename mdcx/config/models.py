@@ -292,6 +292,11 @@ class Config(BaseModel):
     soft_link: int = Field(default=0, title="软链接")
     success_file_move: bool = Field(default=True, title="成功后移动文件")
     failed_file_move: bool = Field(default=True, title="失败后移动文件")
+    skip_failed_files: bool = Field(
+        default=True,
+        title="跳过本次运行中刮削失败的文件",
+        description="仅在本次运行内有效，重启程序后重置；文件大小或修改时间变化时会重新刮削",
+    )
     success_file_rename: bool = Field(default=True, title="成功后重命名文件")
     del_empty_folder: bool = Field(default=True, title="删除空目录")
     show_poster: bool = Field(default=True, title="显示海报")

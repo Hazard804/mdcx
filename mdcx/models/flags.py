@@ -1,3 +1,4 @@
+import os
 from asyncio import Event
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -5,6 +6,9 @@ from typing import Any, TypedDict
 
 from .enums import FileMode
 from .types import ScrapeResult
+
+# 本次运行中失败文件的记录上限，避免长时间运行不断累积
+MAX_FAILED_SESSION = 5000
 
 
 class FileDoneDict(TypedDict):
@@ -71,6 +75,10 @@ class _Flags:
     img_path: str = ""
     # 失败文件及其错误原因
     failed_list: list[tuple[Path, str]] = field(default_factory=list)
+    # 本次运行中刮削失败的文件：key 为归一化路径, value 为 (文件大小, 修改时间纳秒).
+    # 只在内存中保留, 重启程序即清空; 文件被替换后会自动重新刮削.
+    # 不放入 reset(), 以便同一进程内的多轮/定时刮削能够跳过重复失败的文件.
+    failed_session: dict[str, tuple[int, int]] = field(default_factory=dict)
     scrape_start_time: float = 0.0
     success_list: set[Path] = field(default_factory=set)
     stop_other: bool = True  # 非刮削线程停止标识
@@ -111,6 +119,37 @@ class _Flags:
         self.json_data_dic = {}
         self.img_path = ""
         self.stop_requested = False
+
+    def record_failed_file(self, path: Path) -> None:
+        """记录本次运行中刮削失败的文件，同一路径只保留一条并更新文件指纹。"""
+        try:
+            stat = path.stat()
+        except OSError:
+            # 文件已被移走或删除时无法判断后续是否变化，不记录
+            return
+
+        key = os.path.normcase(str(path))
+        # 先移除再插入，保证最近失败的文件排在末尾，淘汰时优先清理最早的记录
+        self.failed_session.pop(key, None)
+        self.failed_session[key] = (stat.st_size, stat.st_mtime_ns)
+        while len(self.failed_session) > MAX_FAILED_SESSION:
+            self.failed_session.pop(next(iter(self.failed_session)), None)
+
+    def is_failed_in_session(self, path: Path) -> bool:
+        """文件是否在本次运行中失败过；大小或修改时间变化（文件被替换）时不跳过。"""
+        record = self.failed_session.get(os.path.normcase(str(path)))
+        if record is None:
+            return False
+        try:
+            stat = path.stat()
+        except OSError:
+            return False
+        return record == (stat.st_size, stat.st_mtime_ns)
+
+    def forget_failed_files(self, paths: list[Path]) -> None:
+        """从跳过记录中移除指定文件，用于手动重新刮削。"""
+        for path in paths:
+            self.failed_session.pop(os.path.normcase(str(path)), None)
 
 
 Flags = _Flags()
