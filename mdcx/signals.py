@@ -2,7 +2,14 @@ from typing import Literal
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
-from .models.log_hub import CHANNEL_MAIN, CHANNEL_NET, CHANNEL_REQUEST, LEVEL_ERROR, log_hub
+from .models.log_hub import (
+    CHANNEL_MAIN,
+    CHANNEL_NET,
+    CHANNEL_REQUEST,
+    LEVEL_ERROR,
+    current_log_number,
+    log_hub,
+)
 from .models.types import ShowData
 from .utils import singleton
 
@@ -31,10 +38,14 @@ class Signals(QObject):
         self.stop = False
 
     def add_log(self, *text):
-        """记录一条网络请求明细, 显示在「请求日志」面板。"""
+        """记录一条网络请求明细, 显示在「请求日志」面板。
+
+        请求日志本身只有 URL, 来源番号取自当前刮削任务的上下文
+        (见 :func:`mdcx.models.log_hub.set_log_number`); 不在任务内时退回按内容提取。
+        """
         if not text:
             return
-        log_hub.write(CHANNEL_REQUEST, " ".join(str(item) for item in text))
+        log_hub.write(CHANNEL_REQUEST, " ".join(str(item) for item in text), source=current_log_number() or None)
 
     def show_traceback_log(self, text):
         """异常堆栈专用入口: 整块强制标记为错误级别。
@@ -44,14 +55,15 @@ class Signals(QObject):
         已清理, 并由 tests/test_log_levels.py 守着不再回退。
         """
         print(text)
-        log_hub.write(CHANNEL_MAIN, text, level=LEVEL_ERROR)
+        log_hub.write(CHANNEL_MAIN, text, level=LEVEL_ERROR, source=current_log_number() or None)
 
     def show_log_text(self, text):
         """业务日志的统一入口, 显示在「刮削日志」面板。
 
-        保留原签名: 371 个调用点无需改动, 级别与来源番号由 LogHub 按行推断。
+        保留原签名: 371 个调用点无需改动, 级别与来源番号由 LogHub 按行推断;
+        刮削任务内优先用任务的番号上下文, 比从文本里猜更准。
         """
-        log_hub.write(CHANNEL_MAIN, text)
+        log_hub.write(CHANNEL_MAIN, text, source=current_log_number() or None)
 
     def show_scrape_info(self, before_info=""):
         self.scrape_info.emit(before_info)

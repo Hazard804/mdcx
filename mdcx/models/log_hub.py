@@ -14,6 +14,7 @@ import html
 import re
 import threading
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -56,6 +57,25 @@ _CHANNEL_SUFFIX = {
     CHANNEL_REQUEST: ".request",
     CHANNEL_NET: ".net",
 }
+
+# endregion
+
+# region 番号上下文
+
+# 当前正在刮削的番号。用 ContextVar 而不是线程局部变量: 刮削任务都是
+# asyncio.Task, 每个任务拿一份 context 拷贝, 天然互不干扰, 也不会漏给别的任务。
+# 网络请求日志本身只有 URL 没有番号, 靠它补齐「来源」列。
+_current_number: ContextVar[str] = ContextVar("mdcx_log_number", default="")
+
+
+def set_log_number(number: object) -> None:
+    """标记当前任务后续日志的来源番号; 传空值表示清除。"""
+    _current_number.set(str(number or "").strip())
+
+
+def current_log_number() -> str:
+    return _current_number.get()
+
 
 # endregion
 
@@ -161,8 +181,9 @@ class LogRecord:
         return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.ts))
 
 
-# 落盘格式: 2026-12-01 20:30:15 [ERROR  ] 内容
-_LOG_LINE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[(\w+)\s*\] (.*)$")
+# 落盘格式: 2026-12-01 20:30:15 [ERROR  ] [ABP-123] 内容
+# 只有来源非空时才写 [番号] 段, 旧日志文件没有这一段, 解析时按可选处理。
+_LOG_LINE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[(\w+)\s*\] (?:\[([^\[\]\s]{2,24})\] )?(.*)$")
 
 # 同一天的时间戳只解析一次基准, 回读几十万行时避免反复 strptime
 _day_cache: tuple[str, float] = ("", 0.0)
@@ -190,17 +211,32 @@ def _stamp_to_ts(stamp: str) -> float:
 
 
 def parse_log_line(line: str, channel: str = CHANNEL_MAIN) -> LogRecord | None:
-    """把落盘格式还原成 :class:`LogRecord`, 供「载入完整日志」回读使用。"""
+    """把落盘格式还原成 :class:`LogRecord`, 供分页浏览回读使用。"""
     text = line.rstrip("\r\n")
     if not text:
         return None
     match = _LOG_LINE_RE.match(text)
     if not match:
         return None
-    stamp, level, body = match.groups()
+    stamp, level, tag, body = match.groups()
+    source = ""
+    if tag:
+        # 带数字的才算番号; 正文本身以 [CF] / [javdb] 开头的, 还原回内容
+        if any(ch.isdigit() for ch in tag):
+            source = tag
+        else:
+            body = f"[{tag}] {body}"
     if level not in LEVEL_RANK:
         level = LEVEL_INFO
-    return LogRecord(-1, _stamp_to_ts(stamp), level, extract_number(body), body, channel)
+    return LogRecord(-1, _stamp_to_ts(stamp), level, source or extract_number(body), body, channel)
+
+
+def format_log_record(record: LogRecord) -> str:
+    """把一条记录格式化成落盘行, 来源番号仅在可安全回读时写入。"""
+    source = record.source
+    if source and " " not in source and "[" not in source and "]" not in source:
+        return f"{record.stamp} [{record.level:<7}] [{source}] {record.text}"
+    return f"{record.stamp} [{record.level:<7}] {record.text}"
 
 
 class _Channel:
@@ -442,7 +478,7 @@ class LogFileSink:
                 next_marks[channel] = last
                 if not records:
                     continue
-                lines = "\n".join(f"{record.stamp} [{record.level:<7}] {record.text}" for record in records)
+                lines = "\n".join(format_log_record(record) for record in records)
                 pending.append((channel, lines + "\n", len(records)))
             if not pending:
                 self._marks = next_marks

@@ -30,6 +30,7 @@ from ..crawler import CrawlerProvider
 from ..models.enums import FileMode
 from ..models.flags import FileDoneDict, Flags
 from ..models.log_buffer import LogBuffer
+from ..models.log_hub import set_log_number
 from ..models.types import CrawlersResult, FileInfo, OtherInfo, ScrapeResult, ShowData
 from ..signals import signal
 from ..tools.emby_actor_image import update_emby_actor_photo
@@ -361,6 +362,8 @@ class Scraper:
         file_info = await get_file_info_v2(file_path)
         number = file_info.number
         origin_number = number
+        # 标记番号上下文: 本任务后续的业务日志与网络请求日志都会带上这个来源
+        set_log_number(number)
         folder_old_path = file_info.folder_path
         file_show_name = file_info.file_show_name
         file_show_path = file_info.file_show_path
@@ -394,6 +397,7 @@ class Scraper:
             if json_data and other:
                 if manager.config.main_mode == 4:
                     number = json_data.number  # 读取模式且存在nfo时，可能会导致movie_number改变，需要更新
+                    set_log_number(number)
                 Flags.json_data_dic.update({number: ScrapeResult(file_info, json_data, other)})
                 for status_number in (origin_number, number):
                     if status_number in Flags.json_get_status and Flags.json_get_status[status_number] is None:
@@ -541,6 +545,7 @@ class Scraper:
             signal.show_log_text(f" 🔴 {e}")
 
         LogBuffer.clear_thread()
+        set_log_number("")
 
     async def _process_one_file(
         self, file_info: FileInfo, file_mode: FileMode
