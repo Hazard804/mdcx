@@ -30,6 +30,36 @@ def get_external_id_tag_name(site: Website | str) -> str:
     return f"{site_name or 'site'}id"
 
 
+def _strip_number_prefix(text: str, number: str) -> str:
+    """
+    剥离标题开头的番号前缀, 将 NFO 的 title(模板产物) 还原为纯标题.
+
+    写入 NFO 时 title 由 update_titletemplate 渲染, 默认模板为 `[番号]标题`,
+    用户也可能配置成 `【番号】标题` 或 `番号 标题`. 读取时若只替换 `番号+空格`,
+    带括号的前缀就剥不掉, 写回时会再叠一层, 导致反复整理时番号不断累积.
+
+    这里按「独立 token」匹配并循环剥离, 既能处理各种包裹形式, 也能把历史上
+    已经叠加多层的标题一次性收敛.
+    """
+    value = (text or "").strip()
+    prefix = (number or "").strip()
+    if not value or not prefix:
+        return value
+
+    escaped = re.escape(prefix)
+    pattern = re.compile(
+        rf"^\s*(?:[\[【(（]\s*{escaped}\s*[\]】)）][\s\-_]*|{escaped}(?:[\s\-_]+|$))\s*",
+        re.IGNORECASE,
+    )
+
+    # 历史数据可能已经叠加了多层前缀, 逐层剥离直到不再命中
+    previous = None
+    while value and value != previous:
+        previous = value
+        value = pattern.sub("", value, count=1)
+    return value.strip()
+
+
 async def write_nfo(file_info: FileInfo, data: CrawlersResult, nfo_file: Path, output_dir: Path, update=False) -> bool:
     start_time = time.time()
     download_files = manager.config.download_files
@@ -205,8 +235,10 @@ async def write_nfo(file_info: FileInfo, data: CrawlersResult, nfo_file: Path, o
         write_text_element(code, "num", number)
 
         # 输出标题
-        if cd_part and NfoInclude.TITLE_CD in nfo_include_new:
-            nfo_title += " " + cd_part[1:].upper()
+        # 读取模式会把已有 NFO 的 title 原样带回来, 已带 CD 后缀时不再重复追加
+        cd_suffix = cd_part[1:].upper() if cd_part else ""
+        if cd_suffix and NfoInclude.TITLE_CD in nfo_include_new and not nfo_title.upper().endswith(" " + cd_suffix):
+            nfo_title += " " + cd_suffix
         write_text_element(code, "title", nfo_title)
 
         # 输出原标题
@@ -397,7 +429,8 @@ async def get_nfo_data(file_path: Path, movie_number: str) -> tuple[CrawlersResu
         json_data.outline = file_path.name
         json_data.tag = str(file_path)
         return None, None
-    title = re.sub(r" (CD)?\d{1}$", "", title)
+    # 只剥离本工具写出的 CD 分集后缀, 避免误删标题末尾的普通数字(如「…中出し 3」)
+    title = re.sub(r" CD\d{1,2}$", "", title, flags=re.IGNORECASE)
 
     # 获取其他数据
     originaltitle = "".join(xml_nfo.xpath("//originaltitle/text()"))
@@ -405,8 +438,8 @@ async def get_nfo_data(file_path: Path, movie_number: str) -> tuple[CrawlersResu
     if not number:
         number = movie_number
     letters = get_number_letters(number)
-    title = title.replace(number + " ", "").strip()
-    originaltitle = originaltitle.replace(number + " ", "").strip()
+    title = _strip_number_prefix(title, number)
+    originaltitle = _strip_number_prefix(originaltitle, number)
     originaltitle_amazon = originaltitle
     if originaltitle:
         for key, value in ManualConfig.SPECIAL_WORD.items():
