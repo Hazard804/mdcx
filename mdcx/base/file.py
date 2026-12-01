@@ -620,7 +620,11 @@ async def move_file_to_failed_folder(failed_folder: Path, file_path: Path, folde
 
     # 移动
     try:
-        await move_file_async(file_path, file_new_path)
+        moved, move_error = await move_file_async(file_path, file_new_path)
+        if not moved:
+            # 移动失败时文件仍在原位置, 不能返回一个不存在的目标路径
+            LogBuffer.log().write(f"\n 🔴 移动视频文件到失败文件夹失败，保留原路径!\n    {move_error}")
+            return file_path
         LogBuffer.log().write("\n 🔴 Move file to the failed folder!")
         LogBuffer.log().write(f"\n 🙊 [Movie] {file_new_path}")
         error_info = LogBuffer.error().get()

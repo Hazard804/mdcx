@@ -425,17 +425,28 @@ class Scraper:
                     + ("-" if file_info.definition else "")
                     + file_info.definition
                 )
+                # 先取出错误信息: 移动失败文件时会把它里面的路径改写为 failed 目录
+                error_info = LogBuffer.error().get()
+                failed_folder = get_movie_path_setting(file_path).failed_folder
+                fail_file_path = await move_file_to_failed_folder(failed_folder, file_path, folder_old_path)
+                # 文件已移动到 failed 目录, 同步回写路径, 否则列表项会一直指向已不存在的旧路径,
+                # 导致后续播放/重新刮削/删除都提示「没有目标文件」
+                if fail_file_path != file_path:
+                    file_info.file_path = fail_file_path
+                    file_info.folder_path = fail_file_path.parent
+                    LogBuffer.log().write(f"\n 🟡 失败文件路径已同步: {fail_file_path}")
+                # 移动成功时 LogBuffer 中的错误信息已替换为 failed 目录下的新路径, 优先展示它
+                display_error = LogBuffer.error().get() or error_info
+
                 signal.show_list_name("fail", show_data, number)
-                if e := LogBuffer.error().get():
-                    LogBuffer.log().write(f"\n 🔴 [Failed] Reason: {e}")
-                    if "WinError 5" in e:
+                if display_error:
+                    LogBuffer.log().write(f"\n 🔴 [Failed] Reason: {display_error}")
+                    if "WinError 5" in display_error:
                         LogBuffer.log().write(
                             "\n 🔴 该问题为权限问题：请尝试以管理员身份运行，同时关闭其他正在运行的Python脚本！"
                         )
-                failed_folder = get_movie_path_setting(file_path).failed_folder
-                fail_file_path = await move_file_to_failed_folder(failed_folder, file_path, folder_old_path)
-                Flags.failed_list.append((fail_file_path, LogBuffer.error().get()))
-                await self._failed_file_info_show(str(Flags.fail_count), fail_file_path, LogBuffer.error().get())
+                Flags.failed_list.append((fail_file_path, display_error))
+                await self._failed_file_info_show(str(Flags.fail_count), fail_file_path, display_error)
                 signal.view_failed_list_settext.emit(f"失败 {Flags.fail_count}")
         except Exception as e:
             self._check_stop(show_name)
