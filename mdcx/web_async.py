@@ -36,19 +36,121 @@ from .utils import collapse_inline_script_splits
 
 
 class AsyncWebLimiters:
+    # 默认对所有域名启用 8 req/s 的速率限制
+    DEFAULT_RATE = 8.0
+    # 少数站点对同一 IP 的瞬时请求密度极为敏感，超限后会整段封禁（DMM 约 2 分钟），
+    # 届时同 IP 下所有请求一律 429，因此单独收紧速率，避免牵连其它正常番号。
+    HOST_RATE_OVERRIDES: dict[str, float] = {
+        "www.dmm.co.jp": 3.0,
+        "www.dmm.com": 3.0,
+    }
+
     def __init__(self):
         self.limiters: dict[str, AsyncLimiter] = {
             "127.0.0.1": AsyncLimiter(300, 1),
             "localhost": AsyncLimiter(300, 1),
         }
 
-    def get(self, key: str, rate: float = 8, period: float = 1) -> AsyncLimiter:
-        """默认对所有域名启用 8 req/s 的速率限制"""
+    def get(self, key: str, rate: float | None = None, period: float = 1) -> AsyncLimiter:
+        """获取指定域名的限速器，未显式指定速率时使用该域名的默认速率"""
+        if rate is None:
+            rate = self.HOST_RATE_OVERRIDES.get(key, self.DEFAULT_RATE)
         return self.limiters.setdefault(key, AsyncLimiter(rate, period))
 
     def remove(self, key: str):
         if key in self.limiters:
             del self.limiters[key]
+
+
+# ---------------------------------------------------------------------------
+# DMM 站点保护
+# ---------------------------------------------------------------------------
+# DMM 对同一 IP 的并发极其敏感：并发一旦超限，整段封禁（实测约 2 分钟）内所有请求返回 429，
+# 且会连带影响同 IP 下其它番号的正常请求。仅靠速率限制无法覆盖，还需要并发上限与全局冷却。
+_DMM_HOSTS = frozenset(("www.dmm.co.jp", "www.dmm.com"))
+# DMM 详情页在缺少年龄确认 cookie 时会跳到 /age_check/ 并与详情页互相跳转，
+# 默认 20 次跳转上限会让单次请求放大成 20+ 个真实请求，因此单独收紧。
+_DMM_MAX_REDIRECTS = 4
+_DMM_COOKIE_DOMAIN = ".dmm.co.jp"
+
+# 主机名 -> 保护参数。只有列出的主机才会启用并发闸门与全局冷却。
+_HOST_THROTTLE_PROFILES: dict[str, dict[str, float]] = {
+    "www.dmm.co.jp": {"max_concurrency": 3, "cooldown_base": 20.0, "cooldown_max": 90.0, "max_wait": 25.0},
+    "www.dmm.com": {"max_concurrency": 3, "cooldown_base": 20.0, "cooldown_max": 90.0, "max_wait": 25.0},
+}
+
+
+class _HostThrottle:
+    """
+    主机级请求闸门：并发上限 + 命中限流后的全局冷却。
+
+    与 `_AdaptiveRequestThrottle` 的区别是这里控制的是「同时进行的连接数」。
+    并发请求各自退避再同时重试时会形成二次冲击，因此把冷却做成主机级共享状态，
+    任一请求命中 429 后，同主机后续请求统一排队等待，而不是各自空转重试。
+    """
+
+    def __init__(self, *, max_concurrency: float, cooldown_base: float, cooldown_max: float, max_wait: float):
+        self._slots = asyncio.Semaphore(max(int(max_concurrency), 1))
+        self.cooldown_base = max(float(cooldown_base), 0.0)
+        self.cooldown_max = max(float(cooldown_max), self.cooldown_base)
+        self.max_wait = max(float(max_wait), 0.0)
+        self._lock = asyncio.Lock()
+        self._cooldown_until = 0.0
+        self._penalty_level = 0
+
+    async def acquire(self) -> bool:
+        """
+        获取一个请求槽位。
+
+        Returns:
+            bool: 冷却等待超时返回 False，调用方应放弃本次请求而不是继续冲击站点。
+        """
+        deadline = time.monotonic() + self.max_wait
+        while True:
+            async with self._lock:
+                wait = self._cooldown_until - time.monotonic()
+            if wait <= 0:
+                break
+            if time.monotonic() >= deadline:
+                return False
+            await asyncio.sleep(min(wait, 2.0))
+        await self._slots.acquire()
+        return True
+
+    def release(self) -> None:
+        self._slots.release()
+
+    async def register_throttled(self) -> float:
+        """记录一次 429，返回本次生效的冷却时长；同一波限流只延长冷却，不重复升级。"""
+        async with self._lock:
+            now = time.monotonic()
+            if now < self._cooldown_until:
+                return self._cooldown_until - now
+            self._penalty_level = min(self._penalty_level + 1, 5)
+            cooldown = min(self.cooldown_max, self.cooldown_base * (2 ** (self._penalty_level - 1)))
+            self._cooldown_until = now + cooldown
+            return cooldown
+
+    async def register_success(self) -> None:
+        """请求成功后逐级降低惩罚等级，让冷却窗口随站点恢复而收缩。"""
+        async with self._lock:
+            if self._penalty_level > 0 and time.monotonic() >= self._cooldown_until:
+                self._penalty_level -= 1
+                if self._penalty_level == 0:
+                    self._cooldown_until = 0.0
+
+
+def _is_dmm_host(host: str) -> bool:
+    return str(host or "").lower().split(":", 1)[0] in _DMM_HOSTS
+
+
+def _is_age_check_url(url: str) -> bool:
+    return "/age_check/" in str(url or "").lower()
+
+
+def _is_redirect_loop_error(error: str) -> bool:
+    normalized = str(error or "").lower()
+    return "redirects followed" in normalized or ("maximum" in normalized and "redirect" in normalized)
 
 
 @dataclass
@@ -328,6 +430,10 @@ class AsyncWebClient:
 
         self.log_fn = log_fn if log_fn is not None else lambda _: None
         self.limiters = limiters if limiters is not None else AsyncWebLimiters()
+        # 易被限流站点的主机级闸门，未列出的主机不启用，行为与之前完全一致
+        self.host_throttles: dict[str, _HostThrottle] = {
+            host: _HostThrottle(**profile) for host, profile in _HOST_THROTTLE_PROFILES.items()
+        }
         self._pool_manager = HostPoolManager(
             session_factory=self._new_curl_session,
             log_fn=self._log,
@@ -504,6 +610,23 @@ class AsyncWebClient:
             max_requests=max_requests,
         )
 
+    @staticmethod
+    def _pin_dmm_cookies(session: AsyncSession, url: str, cookies: dict[str, str] | None) -> None:
+        """
+        把 DMM 的年龄确认 cookie 固化到会话 cookie jar。
+
+        仅作为请求参数传入时，libcurl 在内部跟随重定向的过程中可能丢失该 cookie，
+        导致详情页与 /age_check/ 互相跳转；写入 jar 后每次跳转都会携带。
+        """
+        if not cookies or not _is_dmm_host(urlsplit(url).netloc):
+            return
+        try:
+            for name, value in cookies.items():
+                session.cookies.set(str(name), str(value), domain=_DMM_COOKIE_DOMAIN)
+        except Exception:
+            # cookie jar 写入失败不应阻断请求本身
+            pass
+
     async def _curl_request(self, *, fingerprint: BrowserFingerprint | None = None, **kwargs) -> Response:
         url = str(kwargs.get("url") or "")
         proxy = kwargs.get("proxy")
@@ -515,6 +638,7 @@ class AsyncWebClient:
         session, generation = await pool.begin_request()
         release_now = True
         try:
+            self._pin_dmm_cookies(session, url, kwargs.get("cookies"))
             coro = session.request(**kwargs)
             timeout_seconds = self._request_timeout_seconds(kwargs.get("timeout"))
             if timeout_seconds is None:
@@ -1260,6 +1384,10 @@ class AsyncWebClient:
                 cf_bypass_url=self.cf_bypass_url,
             )
             limiter = self.limiters.get(u.host)
+            throttle = self.host_throttles.get(host)
+            # DMM 详情页缺少年龄确认 cookie 时会与 /age_check/ 互相跳转，
+            # 默认 20 次上限会让一次请求放大成 20+ 个真实请求，直接击穿站点配额。
+            request_max_redirects = _DMM_MAX_REDIRECTS if _is_dmm_host(host) else None
             retry_count = max(int(self.retry if retry_count is None else retry_count), 1)
             error_msg = ""
             bypass_round = 0
@@ -1294,11 +1422,33 @@ class AsyncWebClient:
                     await limiter.acquire()
                     req_headers = dict(prepared_headers)
                     req_cookies = self._merge_cookies(cookies)
-                    host_retry_semaphore = None
-                    if host and self._cf_host_challenge_hits.get(host, 0) > 0:
-                        host_retry_semaphore = await self._get_cf_host_retry_semaphore(host)
-                    if host_retry_semaphore is not None:
-                        async with host_retry_semaphore:
+                    if throttle is not None and not await throttle.acquire():
+                        # 冷却窗口过长时直接放弃，避免整个刮削任务被单个站点拖住
+                        error_msg = "站点限流冷却中，跳过本次请求"
+                        self._log(f"🟡 {method} {url} 跳过: {error_msg}")
+                        return None, f"{method} {url} 失败: {error_msg}"
+                    try:
+                        host_retry_semaphore = None
+                        if host and self._cf_host_challenge_hits.get(host, 0) > 0:
+                            host_retry_semaphore = await self._get_cf_host_retry_semaphore(host)
+                        if host_retry_semaphore is not None:
+                            async with host_retry_semaphore:
+                                resp = await self._curl_request(
+                                    method=method,
+                                    url=url,
+                                    proxy=request_proxy,
+                                    fingerprint=fingerprint,
+                                    headers=req_headers,
+                                    cookies=req_cookies,
+                                    params=params,
+                                    data=data,
+                                    json=json_data,
+                                    timeout=timeout or not_set,
+                                    stream=stream,
+                                    allow_redirects=allow_redirects,
+                                    max_redirects=request_max_redirects,
+                                )
+                        else:
                             resp = await self._curl_request(
                                 method=method,
                                 url=url,
@@ -1312,22 +1462,11 @@ class AsyncWebClient:
                                 timeout=timeout or not_set,
                                 stream=stream,
                                 allow_redirects=allow_redirects,
+                                max_redirects=request_max_redirects,
                             )
-                    else:
-                        resp = await self._curl_request(
-                            method=method,
-                            url=url,
-                            proxy=request_proxy,
-                            fingerprint=fingerprint,
-                            headers=req_headers,
-                            cookies=req_cookies,
-                            params=params,
-                            data=data,
-                            json=json_data,
-                            timeout=timeout or not_set,
-                            stream=stream,
-                            allow_redirects=allow_redirects,
-                        )
+                    finally:
+                        if throttle is not None:
+                            throttle.release()
 
                     if enable_cf_bypass and self._cf_bypass_enabled and host and self._is_cf_challenge_response(resp):
                         self._log_cf(f"🛑 检测到 Cloudflare 挑战页: {method} {url}", host)
@@ -1392,15 +1531,31 @@ class AsyncWebClient:
                                     self._log_cf(f"⚠️ bypass 失败: {bypass_error}", host)
 
                     # 检查响应状态
+                    elif throttle is not None and _is_age_check_url(str(resp.url)):
+                        # DMM 缺少年龄确认 cookie 时会被重定向到 /age_check/，该页与详情页互相跳转，
+                        # 重试只会不断放大请求量，这里直接判定失败
+                        error_msg = "被站点年龄确认页拦截"
+                        retry = False
+                        self._log(f"🔴 {method} {url} 失败: {error_msg}")
                     elif resp.status_code >= 300 and not (resp.status_code == 302 and resp.headers.get("Location")):
                         error_msg = f"HTTP {resp.status_code}"
                         retry = self._is_retryable_status_code(resp.status_code)
+                        if resp.status_code == 429 and throttle is not None:
+                            # 同主机并发请求共享冷却，避免各自退避后再次同时冲击
+                            cooldown = await throttle.register_throttled()
+                            # 429 的惩罚窗口远长于常规退避，最多再尝试一次；
+                            # 后续等待交给主机级冷却，不再叠加常规退避
+                            retry = attempt < min(retry_count, 2) - 1
+                            should_sleep_before_retry = False
+                            self._log(f"🟡 {host} 命中限流，全局冷却 {cooldown:.0f}s ({attempt + 1}/{retry_count})")
                         if retry and attempt < retry_count - 1:
                             await self._record_retryable_response_failure(error_msg, pool_key=pool_key)
                     else:
                         self._log(f"✅ {method} {url} 成功")
                         if host:
                             self._cf_host_challenge_hits[host] = 0
+                        if throttle is not None:
+                            await throttle.register_success()
                         await self._record_transport_success(pool_key=pool_key)
                         return resp, ""
                 except Timeout:
@@ -1414,6 +1569,11 @@ class AsyncWebClient:
                 except RequestException as e:
                     error_msg = f"请求异常: {str(e)} {getattr(e, 'code', '')}".strip()
                     retry = True  # 请求异常进行重试
+                    if throttle is not None and _is_redirect_loop_error(error_msg):
+                        # 详情页与年龄确认页互相跳转时 libcurl 会耗尽跳转次数，
+                        # 继续重试只会成倍放大请求量，直接判定失败
+                        error_msg = f"重定向循环（疑似年龄确认页拦截）: {error_msg}"
+                        retry = False
                     await self._record_transport_failure(error_msg, pool_key=pool_key)
                 except TimeoutError:
                     error_msg = "请求等待超时"
