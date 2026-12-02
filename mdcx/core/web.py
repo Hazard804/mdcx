@@ -69,6 +69,8 @@ POSTER_DIRECT_DOWNLOAD_TYPES = {
 }
 POSTER_AUTO_BEST_MIN_CROP_AREA_RATIO = 0.70
 POSTER_AUTO_BEST_MIN_CROP_HEIGHT_RATIO = 0.80
+# 海报竖版构图下限(h/w): 低于该值视为横版封面, 一律回到 thumb 裁剪
+POSTER_PORTRAIT_MIN_RATIO = 0.90
 POSTER_SKIP_AMAZON_MIN_BYTES = 400 * 1024
 
 
@@ -203,6 +205,16 @@ def _is_known_image_size(size: tuple[int, int]) -> bool:
     return size[0] > 0 and size[1] > 0
 
 
+def _is_portrait_poster(size: tuple[int, int]) -> bool:
+    """是否是可用于海报的竖版构图.
+
+    海报按竖版展示, 横版图直接当 poster 会在两侧留白或被播放器裁掉主体. 部分站点
+    (如 airav) 只提供 800x537 的横版封面, 其像素面积远大于 thumb 右裁结果, 若只比面积
+    会被误判为「更优」, 因此所有海报选优都必须先过构图这一关.
+    """
+    return _is_known_image_size(size) and size[1] >= size[0] * POSTER_PORTRAIT_MIN_RATIO
+
+
 def _dedupe_poster_candidates(candidates: list[PosterCandidate]) -> list[PosterCandidate]:
     result: list[PosterCandidate] = []
     seen: set[str] = set()
@@ -224,7 +236,12 @@ def _select_best_poster_candidate(
         LogBuffer.log().write("\n 🖼 Poster选优: 无可比较的 Poster 尺寸，保持原策略")
         return candidates[0] if candidates else None
 
-    best = max(known_candidates, key=lambda item: _image_area(item.size))
+    portrait_candidates = [each for each in known_candidates if _is_portrait_poster(each.size)]
+    if not portrait_candidates:
+        LogBuffer.log().write("\n 🖼 Poster选优: 候选均为横版图，改用 thumb 裁剪")
+        return None
+
+    best = max(portrait_candidates, key=lambda item: _image_area(item.size))
     if _is_known_image_size(crop_size):
         best_area = _image_area(best.size)
         crop_area = _image_area(crop_size)
@@ -290,6 +307,11 @@ async def _is_existing_poster_better_than_youma_crop(
     poster_size = await _get_image_size(result.poster, media_context)
     if not _is_known_image_size(poster_size):
         LogBuffer.log().write("\n 🖼 Amazon搜索：当前 Poster 尺寸未知，继续搜索高清图")
+        return False
+
+    # 横版封面不能当海报: 面积再大也是左右留白的构图, 直接改用 thumb 裁剪
+    if not _is_portrait_poster(poster_size):
+        LogBuffer.log().write(f"\n 🖼 Poster策略: 当前 Poster{poster_size} 为横版图，改用 thumb 裁剪")
         return False
 
     crop_size = await _get_thumb_right_crop_size_from_path(other.fanart_path or other.thumb_path)
