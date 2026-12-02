@@ -357,6 +357,22 @@ centralwidget   QHBoxLayout：[侧边栏固定 210] + [stackedWidget 伸展]
 4. **`LogView` 的 `sizePolicy` 是 `Preferred`**，不改成 `Expanding` 就停在 `sizeHint` 高度，日志页底部一直空着。
 5. **无边框窗口没有系统边框**。默认配置就是 `window_title=hide`，`setFixedSize` 去掉后窗口会彻底拉不动；在 `nativeEvent` 里接管 Windows 的 `WM_NCHITTEST`，直接回 hit-test 结果让系统处理边缘缩放，非 Windows 走 `startSystemResize()` 兜底。
 
+### 9.5.1 一个会让程序「闪一下就退出」的坑
+
+`nativeEvent` 的第一版写成：
+
+```python
+if ...:
+    ...
+return super().nativeEvent(eventType, message)   # ← 进程直接消失
+```
+
+现象是：黑框里打印完运行时常量就没了，没有 traceback、没有 Qt 警告，`exit code` 是 `0xC000041D`（`STATUS_FATAL_USER_CALLBACK_EXCEPTION`，即异常从窗口过程里逃出去）。用 `faulthandler` 只能看到主线程停在 `self.show()`，再往里就没有 Python 帧了。
+
+定位过程最后是靠「记录 nativeEvent 收到的消息序列」收口的：第一条消息是 `WM_WINDOWPOSCHANGING(0x0046)`，进到 `super().nativeEvent()` 就崩。**PyQt6 里在重写的 `nativeEvent` 内回调基类实现会触发访问违例**；`QWidget` 的默认实现本来就只表示「不处理」，直接 `return False, 0` 语义完全等价。
+
+同时补了两个约束：`message` 只有在 `windows_generic_MSG` / `windows_dispatcher_MSG` 事件类型下才是 `MSG` 指针，其他类型指向的是别的结构体，必须先判类型再 `from_address`。三条都写进了 `tests/test_window_layout.py`。
+
 ### 9.6 窗口尺寸记忆
 
 尺寸写到配置目录的 `ui_state.json`（`manager.data_folder`），不污染 `config.json`：这不是一项需要用户理解的配置，放在配置文件里反而要跟着走迁移流程。`showEvent` 只在首次显示时恢复，从托盘恢复保持当前大小。

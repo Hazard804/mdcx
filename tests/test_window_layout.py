@@ -126,6 +126,43 @@ def test_with_system_titlebar_edges_are_ignored(window):
         window.window_radius = original
 
 
+@pytest.mark.skipif(os.name != "nt", reason="nativeEvent 的 MSG 解析只在 Windows 生效")
+def test_native_event_leaves_other_messages_unhandled(window):
+    """非 WM_NCHITTEST 的消息必须原样放过, 否则窗口拿不到正常绘制/尺寸协商."""
+    import ctypes.wintypes
+
+    window.window_radius = 5
+    msg = ctypes.wintypes.MSG()
+    msg.message = 0x0046  # WM_WINDOWPOSCHANGING, 窗口首次显示时第一个到达的消息
+    handled, result = window.nativeEvent(b"windows_generic_MSG", ctypes.addressof(msg))
+    assert handled is False
+    assert result == 0
+
+
+@pytest.mark.skipif(os.name != "nt", reason="nativeEvent 的 MSG 解析只在 Windows 生效")
+def test_native_event_returns_hit_test_code_on_edge(window):
+    """边缘的 WM_NCHITTEST 要交出系统约定的 HT* 编码, 交给系统做缩放."""
+    import ctypes.wintypes
+
+    window.window_radius = 5
+    msg = ctypes.wintypes.MSG()
+    msg.message = 0x0084  # WM_NCHITTEST
+    x, y = 1, window.height() // 2
+    msg.lParam = (y << 16) | (x & 0xFFFF)
+    handled, result = window.nativeEvent(b"windows_generic_MSG", ctypes.addressof(msg))
+    assert handled is True
+    assert result == 10  # HTLEFT
+
+
+@pytest.mark.skipif(os.name != "nt", reason="nativeEvent 的 MSG 解析只在 Windows 生效")
+def test_native_event_ignores_pointer_that_is_not_a_msg(window):
+    """非 MSG 事件类型的 message 指向别的结构体, 不能当 MSG 解析."""
+    window.window_radius = 5
+    handled, result = window.nativeEvent(b"windows_other_MSG", 0)
+    assert handled is False
+    assert result == 0
+
+
 def test_sidebar_bottom_info_is_below_nav(window):
     """侧边栏的版本信息要贴底, 且不压住导航按钮."""
     ui = window.Ui

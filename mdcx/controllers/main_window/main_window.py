@@ -1099,6 +1099,8 @@ class MyMAinWindow(QMainWindow):
     RESIZE_MARGIN = 6
     # WM_NCHITTEST 与它要求的返回值, 让系统自己去处理边缘缩放
     _WM_NCHITTEST = 0x0084
+    # nativeEvent 里 message 可以安全当成 MSG 解析的事件类型, 其余类型指针指向的是别的结构体
+    _MSG_EVENT_TYPES = (b"windows_generic_MSG", b"windows_dispatcher_MSG")
     _HIT_TEST = {
         Qt.Edge.LeftEdge: 10,
         Qt.Edge.RightEdge: 11,
@@ -1149,17 +1151,21 @@ class MyMAinWindow(QMainWindow):
         非 Windows 平台仍走 `mousePressEvent` 里的兜底逻辑.
         """
         if IS_WINDOWS and self.window_radius and self.isVisible():
-            try:
-                msg = ctypes.wintypes.MSG.from_address(int(message))
-            except (ValueError, TypeError, OSError):
-                msg = None
-            if msg is not None and msg.message == self._WM_NCHITTEST:
-                x = ctypes.c_short(msg.lParam & 0xFFFF).value
-                y = ctypes.c_short((msg.lParam >> 16) & 0xFFFF).value
-                hit = self._HIT_TEST.get(self._resize_edges(self.mapFromGlobal(QPoint(x, y))))
-                if hit is not None:
-                    return True, hit
-        return super().nativeEvent(eventType, message)
+            if bytes(eventType) in self._MSG_EVENT_TYPES:
+                try:
+                    msg = ctypes.wintypes.MSG.from_address(int(message))
+                except (ValueError, TypeError, OSError):
+                    msg = None
+                if msg is not None and msg.message == self._WM_NCHITTEST:
+                    x = ctypes.c_short(msg.lParam & 0xFFFF).value
+                    y = ctypes.c_short((msg.lParam >> 16) & 0xFFFF).value
+                    hit = self._HIT_TEST.get(self._resize_edges(self.mapFromGlobal(QPoint(x, y))))
+                    if hit is not None:
+                        return True, hit
+        # 这里不能调 `super().nativeEvent()`: PyQt6 里在重写的 nativeEvent 内回调基类实现
+        # 会在窗口首次显示(第一个 WM_WINDOWPOSCHANGING)时触发访问违例, 进程直接消失.
+        # QWidget 的默认实现本来就是「不处理」, 直接返回 (False, 0) 语义等价.
+        return False, 0
 
     # 按下鼠标
     def mousePressEvent(self, a0):
