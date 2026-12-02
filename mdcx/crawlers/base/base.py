@@ -70,6 +70,16 @@ class GenericBaseCrawler[T: Context = Context](ABC):
         """是否支持在前端配置自定义网址."""
         return True
 
+    @classmethod
+    def prefer_site_number(cls) -> bool:
+        """爬虫返回的番号是否可以覆盖文件名识别出的番号.
+
+        默认关闭: 日系番号在文件名里就是权威值, 站点返回的规范化结果容易在大小写、
+        分隔符上与已有文件库不一致. 欧美站点没有固定番号体系, 需要开启此开关, 见
+        `mdcx/core/file_crawler.py` 中 `_use_site_number` 的说明.
+        """
+        return False
+
     @abstractmethod
     def new_context(self, input: CrawlerInput) -> T:
         raise NotImplementedError

@@ -206,6 +206,13 @@ class TheporndbCrawler(BaseCrawler):
 
     @classmethod
     @override
+    def prefer_site_number(cls) -> bool:
+        # 欧美内容没有固定番号体系, 文件名识别出的「番号」往往就是整串文件名,
+        # 站点用「系列.日期」生成的编号才是可用于命名的标识
+        return True
+
+    @classmethod
+    @override
     def base_url_(cls) -> str:
         return "https://api.theporndb.net"
 

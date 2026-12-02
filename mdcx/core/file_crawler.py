@@ -609,6 +609,31 @@ class FileScraper:
         res.all_actors = list(dict.fromkeys(chain(res.all_actors, web_data_json.actors)))
         return res
 
+    async def _use_site_number(self, res: CrawlersResult) -> bool:
+        """是否用爬虫返回的番号覆盖文件名识别出的番号.
+
+        欧美内容没有固定番号体系, 文件名通常是「系列.日期.标题」这类自由拼写, 番号识别
+        常常退化为整个文件名; 此时站点用「系列.日期」生成的编号才是可用于命名的标识,
+        否则命名模板 `{{ number }}` 渲染出的仍是原文件名, 表现为「刮削成功但名称没变」.
+        """
+        if not res.number:
+            return False
+        site_name = res.field_sources.get(CrawlerResultFields.NUMBER, "")
+        if not site_name:
+            return False
+        try:
+            website = Website(site_name)
+        except ValueError:
+            return False
+        try:
+            crawler = await self.crawler_provider.get(website)
+        except Exception:
+            # 取不到爬虫实例时保守退回原番号, 不能因为判断开关本身让刮削失败
+            return False
+        # 用 getattr 兜底: 测试替身或第三方爬虫不一定继承当前基类
+        prefer = getattr(crawler, "prefer_site_number", None)
+        return bool(prefer()) if callable(prefer) else False
+
     async def _call_specific_crawler(self, task_input: CrawlerInput, website: Website) -> CrawlersResult | None:
         file_number = task_input.number
         short_number = task_input.short_number
@@ -702,9 +727,14 @@ class FileScraper:
         if res is None:
             return None
 
-        number = file_number  # res.number 实际上并未设置, 此处取 file_number
+        # 番号默认沿用文件名识别的结果: 日系番号在文件名里就是权威值, 站点返回的规范化
+        # 结果容易在大小写、分隔符上与已有文件库不一致; 只有声明 prefer_site_number 的
+        # 站点(目前是欧美站)才用站点番号覆盖, 否则站点番号会被丢弃, 命名模板渲染出原文件名
+        number = file_number
         if appoint_number:
             number = appoint_number
+        elif await self._use_site_number(res):
+            number = res.number
         res.number = number  # 此处设置
         apply_scrape_classification(res, classification)
 
