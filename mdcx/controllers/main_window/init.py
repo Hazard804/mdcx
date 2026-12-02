@@ -130,6 +130,8 @@ def Init_Ui(self: "MyMAinWindow"):
     self.Ui.widget_nfo.resize(791, 681)
     self.Ui.widget_nfo.hide()
     setup_site_priority_ui(self)
+    # 运行时追加的控件都已就位, 最后统一把配置页改成布局管理
+    self._relayout_settings_pages()
 
 
 def _setup_combo_boxes(self: "MyMAinWindow") -> None:

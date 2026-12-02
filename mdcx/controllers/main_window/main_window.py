@@ -16,15 +16,17 @@ from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QFileDialog,
+    QGroupBox,
     QInputDialog,
     QLineEdit,
     QMainWindow,
     QMenu,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSystemTrayIcon,
     QTreeWidgetItem,
-    QWidget,
 )
 
 from mdcx.base.file import (
@@ -77,7 +79,14 @@ from mdcx.utils.file import (
     resolve_link_source_sync,
     resolve_success_record_source_sync,
 )
-from mdcx.views.config_form import FormRow, append_action_row, make_label
+from mdcx.views.config_form import (
+    FormRow,
+    append_action_row,
+    make_label,
+    relayout_group_box,
+    relayout_scroll_content,
+    relayout_settings_tabs,
+)
 from mdcx.views.MDCx import Ui_MDCx
 from mdcx.web_async import AsyncWebClient
 
@@ -113,29 +122,6 @@ def _stop_log_sink() -> None:
     if _LOG_SINK is not None:
         _LOG_SINK.stop()
         _LOG_SINK = None
-
-
-def _shift_children_below(
-    container: QWidget,
-    *,
-    threshold_y: int,
-    delta_y: int,
-    exclude: tuple[QWidget, ...] = (),
-    inclusive: bool = True,
-) -> None:
-    """把容器内纵向位置越过阈值的子控件整体下移, 为运行时插入的行让位.
-
-    配置页目前仍是固定坐标布局, 往既有分组里追加控件后必须手工挪开下方控件,
-    否则会互相遮挡. 网络页与翻译页原先各自复制了一遍这段循环, 集中到这里.
-    改成布局管理器后即可整体删除.
-    """
-    for child in container.children():
-        if not isinstance(child, QWidget) or child in exclude:
-            continue
-        geo = child.geometry()
-        matched = geo.y() >= threshold_y if inclusive else geo.y() > threshold_y
-        if matched:
-            child.setGeometry(geo.x(), geo.y() + delta_y, geo.width(), geo.height())
 
 
 class MyMAinWindow(QMainWindow):
@@ -321,35 +307,6 @@ class MyMAinWindow(QMainWindow):
         )
 
     # region Init
-    def _expand_cookie_group(self, *, delta_y: int, grid_height: int, label_y: int, url_y: int) -> None:
-        """扩展网络页的 cookie 分组, 并把下方内容整体下移, 为新插入的 cookie 行让位.
-
-        配置页仍是固定坐标布局, 追加控件必须手工挪开下方控件, 否则会互相遮挡.
-        坐标值属于既有布局, 这里只做参数化, 不做重排.
-        """
-        group_geo = self.Ui.groupBox_10.geometry()
-        threshold_y = group_geo.y() + group_geo.height()
-        self.Ui.groupBox_10.setGeometry(group_geo.x(), group_geo.y(), group_geo.width(), group_geo.height() + delta_y)
-
-        content_geo = self.Ui.scrollAreaWidgetContents_wangluo.geometry()
-        self.Ui.scrollAreaWidgetContents_wangluo.setGeometry(
-            content_geo.x(),
-            content_geo.y(),
-            content_geo.width(),
-            content_geo.height() + delta_y,
-        )
-        _shift_children_below(
-            self.Ui.scrollAreaWidgetContents_wangluo,
-            threshold_y=threshold_y,
-            delta_y=delta_y,
-            exclude=(self.Ui.groupBox_10,),
-        )
-
-        grid_geo = self.Ui.gridLayoutWidget_10.geometry()
-        self.Ui.gridLayoutWidget_10.setGeometry(grid_geo.x(), grid_geo.y(), grid_geo.width(), grid_height)
-        self.Ui.label_75.setGeometry(60, label_y, 611, 141)
-        self.Ui.label_get_cookie_url.setGeometry(130, url_y, 430, 21)
-        self.Ui.label_7.setGeometry(60, url_y, 71, 21)
 
     def _append_cookie_row(self, key: str, *, row: int, title: str, placeholder: str) -> FormRow:
         """按配置字段生成「标签 + cookie 多行框 + 检查cookie 按钮」.
@@ -372,7 +329,6 @@ class MyMAinWindow(QMainWindow):
 
     def _setup_fc2ppvdb_cookie_ui(self):
         """在 cookie 分组末尾追加 fc2ppvdb cookie 输入框."""
-        self._expand_cookie_group(delta_y=140, grid_height=400, label_y=450, url_y=600)
         self._append_cookie_row(
             "fc2ppvdb",
             row=4,
@@ -385,7 +341,6 @@ class MyMAinWindow(QMainWindow):
 
         avfan 的搜索接口已要求登录, 未配置 cookie 时搜索会被 302 到登录页, 只能拿到空结果.
         """
-        self._expand_cookie_group(delta_y=140, grid_height=540, label_y=590, url_y=740)
         self._append_cookie_row(
             "avfan",
             row=6,
@@ -394,32 +349,10 @@ class MyMAinWindow(QMainWindow):
         )
 
     def _setup_baidu_translate_ui(self):
-        delta_y = 70
+        """在翻译页补上百度翻译的开关与凭据输入框.
 
-        trans_geo = self.Ui.groupBox_trans.geometry()
-        self.Ui.groupBox_trans.setGeometry(
-            trans_geo.x(), trans_geo.y(), trans_geo.width(), trans_geo.height() + delta_y
-        )
-
-        layout_geo = self.Ui.layoutWidget_2.geometry()
-        self.Ui.layoutWidget_2.setGeometry(
-            layout_geo.x(), layout_geo.y(), layout_geo.width(), layout_geo.height() + delta_y
-        )
-
-        content_geo = self.Ui.scrollAreaWidgetContents_fanyi.geometry()
-        self.Ui.scrollAreaWidgetContents_fanyi.setGeometry(
-            content_geo.x(), content_geo.y(), content_geo.width(), content_geo.height() + delta_y
-        )
-
-        # 这里用开区间: 只挪分组下方的控件, 分组自身的子控件由 layoutWidget_2 的伸展处理
-        _shift_children_below(
-            self.Ui.scrollAreaWidgetContents_fanyi,
-            threshold_y=trans_geo.y(),
-            delta_y=delta_y,
-            exclude=(self.Ui.groupBox_trans,),
-            inclusive=False,
-        )
-
+        追加的行由 `gridLayout_32` 管理, 分组高度随后由布局自适应, 不再手工挪位.
+        """
         self.Ui.label_60.setText("填写 DeepL API / DeepLX URL / 百度 API 凭据后，才会生效；未填写时会自动跳过。")
         self.Ui.label_601.setText("填写 DeepL API / DeepLX URL / 百度 API 凭据后，才会生效；未填写时会自动跳过。")
 
@@ -461,6 +394,45 @@ class MyMAinWindow(QMainWindow):
         edit.setMinimumSize(self.Ui.lineEdit_deepl_key.minimumSize())
         edit.setStyleSheet(self.Ui.lineEdit_deepl_key.styleSheet())
         return edit
+
+    def _relayout_settings_pages(self) -> None:
+        """把配置页由固定坐标改为布局管理.
+
+        配置页原先每个 tab 都是「固定高度内容 + 固定坐标分组」, 加控件要手工挪位并重算总高度,
+        底部按钮栏还会压在滚动区上. 这里把三层容器依次换成布局:
+
+        1. 每个分组内部改为垂直布局, 高度随内容自适应;
+        2. 滚动内容区改为垂直排布分组, `widgetResizable` 打开后高度由布局决定;
+        3. tab 内滚动区铺满 tab, 并把底部按钮栏的高度让出来.
+
+        只改容器布局, 不动控件名与父子关系, 因此 `load_config` / `save_config` 里
+        的 `self.Ui.<name>` 引用不受影响.
+        """
+        tab_widget = self.Ui.tabWidget
+        for index in range(tab_widget.count()):
+            tab = tab_widget.widget(index)
+            if tab is None:
+                continue
+            area = tab.findChild(QScrollArea, options=Qt.FindChildOption.FindDirectChildrenOnly)
+            content = area.widget() if isinstance(area, QScrollArea) else None
+            if content is None:
+                continue
+            # QPlainTextEdit 的 sizeHint 固定为 192, 交给布局后会被拉到近 200px 高,
+            # 一个分组只能放下一两个站点. 这里按它原本声明的高度收口.
+            for edit in tab.findChildren(QPlainTextEdit):
+                if edit.maximumHeight() >= 1000:
+                    edit.setMaximumHeight(max(edit.minimumHeight(), edit.height()))
+            for group_box in content.findChildren(QGroupBox, options=Qt.FindChildOption.FindDirectChildrenOnly):
+                relayout_group_box(group_box)
+            relayout_scroll_content(area)
+
+        relayout_settings_tabs(tab_widget)
+
+        # 底部按钮栏在 page_setting 里是固定坐标, 把 tab 容器高度收窄到它的上沿, 消除重叠
+        bottom_bar_top = self.Ui.label_config.geometry().y()
+        tab_geo = tab_widget.geometry()
+        if bottom_bar_top > tab_geo.y():
+            tab_widget.setGeometry(tab_geo.x(), tab_geo.y(), tab_geo.width(), bottom_bar_top - tab_geo.y())
 
     def Init_Ui(self): ...
 

@@ -9,6 +9,7 @@
 - `write_widget()` / `read_widget()` 是唯一的读写入口, 业务代码不再逐个
   `setText` / `isChecked` / `value`.
 - `append_form_row()` 往已有的 `QGridLayout` 追加一行, 供现有页面逐步接入.
+- `relayout_*()` 把固定坐标的既有页面改成布局管理, 让高度随内容自适应.
 
 样式集中在文件顶部的常量里; 标签定宽右对齐、输入框等宽策略与现有配置页保持一致,
 避免接入后视觉跳变.
@@ -29,9 +30,12 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSlider,
     QSpinBox,
+    QTabWidget,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -46,6 +50,9 @@ ROW_MIN_HEIGHT = 30
 # 多行输入框的最小尺寸
 MULTILINE_MIN_WIDTH = 400
 MULTILINE_MIN_HEIGHT = 80
+# 多行输入框的默认上限; QPlainTextEdit 自带较大的 sizeHint, 不限制的话布局会把 cookie
+# 输入框拉到近 200px 高, 一个分组只能放下一两个站点
+MULTILINE_MAX_HEIGHT = 96
 # 多选复选框每行个数
 MULTI_SELECT_COLUMNS = 3
 
@@ -199,6 +206,10 @@ def create_widget(spec: FieldSpec) -> QWidget:
         case ControlKind.MULTILINE:
             edit = QPlainTextEdit()
             edit.setMinimumSize(MULTILINE_MIN_WIDTH, MULTILINE_MIN_HEIGHT)
+            edit.setMaximumHeight(
+                int(spec.maximum) if spec.maximum is not None else MULTILINE_MAX_HEIGHT,
+            )
+            edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             edit.setStyleSheet(MULTILINE_STYLE)
             if spec.placeholder:
                 edit.setPlaceholderText(spec.placeholder)
@@ -398,3 +409,170 @@ def append_form_row(
     grid.addWidget(make_label(spec), row, 0, 1, 1)
     grid.addWidget(widget, row, 1, 1, 1)
     return widget
+
+
+# ---------------------------------------------------------------------------
+# 固定坐标 → 布局管理
+# ---------------------------------------------------------------------------
+# 配置页最初由 Qt Designer 生成, 每个 tab 都是「固定尺寸的滚动内容 + 固定坐标的分组」.
+# 在这种结构下加控件必须手工挪开下方所有控件并重算总高度, 忘改就会静默截断,
+# 底部按钮栏也会压在滚动区上. 下面三个函数在运行时把三层容器依次换成布局,
+# 控件名与父子关系保持不变, 因此 load_config / save_config 里的引用无需改动.
+
+# 分组内部留白, 与设计器里 layoutWidget 的常见偏移一致
+GROUP_BOX_MARGINS = (20, 30, 20, 20)
+# 滚动内容区留白与分组间距; 间距取 18 接近原先手工排版的疏密
+CONTENT_MARGINS = (30, 20, 30, 20)
+CONTENT_SPACING = 18
+# 判定两个散件是否处于同一行的纵坐标容差
+ROW_TOLERANCE = 8
+# 递归展开固定坐标子容器的最大层数, 防止异常自引用结构无限递归
+MAX_RELAYOUT_DEPTH = 3
+
+
+def relayout_group_box(
+    container: QWidget,
+    *,
+    margins: tuple[int, int, int, int] = GROUP_BOX_MARGINS,
+    _depth: int = 0,
+) -> str:
+    """把分组 (或任意容器) 内部由固定坐标改为布局.
+
+    分两种情况:
+
+    - 只包一个子控件 (配置页里绝大多数是内含 QGridLayout 的 `layoutWidget`): 套一层
+      QVBoxLayout, 高度随内容自适应.
+    - 包多个散件 (gridLayoutWidget 加若干说明文字/按钮/复选框): 按纵坐标分行,
+      同一行的控件放进 QHBoxLayout, 再整体垂直排列. 这类分组没有 layout 时
+      `sizeHint()` 返回 -1, 外层布局会把它压到 0 高而裁掉内容, 因此也必须改为布局.
+
+    内部仍是固定坐标的子容器 (如没有布局的 QFrame) 自身也没有有效 sizeHint,
+    这里会递归展开, 否则它会被压成 0 高, 里面的控件全部溢出.
+
+    Returns:
+        `"single"` / `"rows"` 表示采用的布局方式, `"skip"` 表示已有布局或没有子控件.
+    """
+    if container.layout() is not None:
+        return "skip"
+    children = container.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly)
+    if not children:
+        return "skip"
+
+    if _depth < MAX_RELAYOUT_DEPTH:
+        for child in children:
+            if child.sizeHint().height() < 0:
+                relayout_group_box(child, margins=margins, _depth=_depth + 1)
+
+    if len(children) == 1:
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(*margins)
+        layout.addWidget(children[0])
+        return "single"
+
+    children.sort(key=lambda child: (child.geometry().y(), child.geometry().x()))
+    rows: list[list[QWidget]] = []
+    for child in children:
+        if rows and abs(rows[-1][0].geometry().y() - child.geometry().y()) <= ROW_TOLERANCE:
+            rows[-1].append(child)
+        else:
+            rows.append([child])
+
+    layout = QVBoxLayout(container)
+    layout.setContentsMargins(*margins)
+    layout.setSpacing(8)
+    for row in rows:
+        if len(row) == 1:
+            layout.addWidget(row[0])
+            continue
+        line = QHBoxLayout()
+        line.setSpacing(8)
+        for child in row:
+            line.addWidget(child)
+        layout.addLayout(line)
+    return "rows"
+
+
+def _required_content_height(layout: QVBoxLayout) -> int:
+    """按「垂直堆叠」语义累加出内容区真实需要的高度.
+
+    分组内部有自动换行的标签时 `hasHeightForWidth()` 会一路向上传播, 此时 QVBoxLayout
+    的 `sizeHint()` 取的是各子项的最大值而不是累加, 算出来的高度远小于实际需要,
+    结果是内容区被压矮、下半部分控件跑到可视区之外. 这里绕开该逻辑直接累加.
+    """
+    margins = layout.contentsMargins()
+    total = margins.top() + margins.bottom()
+    counted = 0
+    for index in range(layout.count()):
+        item = layout.itemAt(index)
+        widget = item.widget()
+        if widget is None or widget.isHidden():
+            # 末尾弹簧与运行时隐藏的面板都不占高度
+            continue
+        total += max(widget.sizeHint().height(), widget.minimumSizeHint().height())
+        counted += 1
+    if counted > 1:
+        total += layout.spacing() * (counted - 1)
+    return total
+
+
+def relayout_scroll_content(
+    area: QScrollArea,
+    *,
+    margins: tuple[int, int, int, int] = CONTENT_MARGINS,
+    spacing: int = CONTENT_SPACING,
+) -> int:
+    """把滚动内容区由固定高度改为垂直布局, 让总高度随分组数量自适应.
+
+    子控件按原先的纵坐标顺序入列, 保持既有视觉顺序.
+
+    Returns:
+        参与布局的子控件个数; 已有布局时返回 0.
+    """
+    content = area.widget()
+    if content is None or content.layout() is not None:
+        return 0
+    children = content.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly)
+    children.sort(key=lambda child: (child.geometry().y(), child.geometry().x()))
+    layout = QVBoxLayout(content)
+    layout.setContentsMargins(*margins)
+    layout.setSpacing(spacing)
+    for child in children:
+        # 分组高度由自身内容决定, 不参与纵向拉伸; 多余空间留给末尾弹簧,
+        # 否则内容区比实际需要高时, 多出来的高度会被分进各分组, 把里面的输入框撑大
+        policy = child.sizePolicy()
+        policy.setVerticalPolicy(QSizePolicy.Policy.Maximum)
+        child.setSizePolicy(policy)
+        layout.addWidget(child)
+    # 用末尾弹簧实现「顶部对齐」; 不要用 setAlignment, 它会让布局的最小高度算错
+    layout.addStretch(1)
+    # MDCx.py 里给内容区写过固定的高度与最小高度, 都要清掉才能按内容伸缩
+    content.setMinimumHeight(0)
+    content.setMinimumWidth(0)
+    content.setMinimumHeight(_required_content_height(layout))
+    # 内容高度改由布局决定, 不再使用 MDCx.py 里写死的值
+    area.setWidgetResizable(True)
+    return len(children)
+
+
+def relayout_settings_tabs(tab_widget: QTabWidget) -> int:
+    """让每个 tab 内的滚动区铺满 tab, 高度随 tab 容器自适应.
+
+    原先滚动区是 `setGeometry(0, 0, 796, 658)` 的固定尺寸, tab 容器一变矮就会被裁掉;
+    改为布局后, 底部按钮栏占用的高度就能从滚动区里让出来.
+
+    Returns:
+        完成改造的 tab 个数.
+    """
+    changed = 0
+    for index in range(tab_widget.count()):
+        tab = tab_widget.widget(index)
+        if tab is None or tab.layout() is not None:
+            continue
+        areas = tab.findChildren(QScrollArea, options=Qt.FindChildOption.FindDirectChildrenOnly)
+        if len(areas) != 1:
+            continue
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(areas[0])
+        changed += 1
+    return changed

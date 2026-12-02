@@ -22,11 +22,16 @@ from PyQt6.QtWidgets import (  # noqa: E402
     QApplication,
     QCheckBox,
     QComboBox,
+    QFrame,
     QGridLayout,
+    QGroupBox,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
+    QScrollArea,
     QSizePolicy,
+    QTabWidget,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -48,6 +53,9 @@ from mdcx.views.config_form import (  # noqa: E402
     create_widget,
     make_label,
     read_widget,
+    relayout_group_box,
+    relayout_scroll_content,
+    relayout_settings_tabs,
     write_widget,
 )
 
@@ -269,3 +277,115 @@ def test_append_form_row_text_has_label(qapp):
     left = grid.itemAtPosition(0, 0)
     assert left is not None
     assert isinstance(left.widget(), QLabel)
+
+
+# ---------------------------------------------------------------------------
+# 固定坐标 → 布局管理
+# ---------------------------------------------------------------------------
+
+
+def _make_group_box(host: QWidget, *, children: list[QWidget], width: int = 600, height: int = 200) -> QGroupBox:
+    """构造一个内部只有固定坐标子控件的分组, 模拟 MDCx.py 里的既有结构."""
+    box = QGroupBox(host)
+    box.setGeometry(0, 0, width, height)
+    for position, child in enumerate(children):
+        child.setParent(box)
+        child.setGeometry(20, 30 + position * 50, 200, 40)
+    return box
+
+
+def test_relayout_group_box_single_child(qapp):
+    """只包一个子控件的分组应改为垂直布局."""
+    host = QWidget()
+    inner = QWidget()
+    box = _make_group_box(host, children=[inner])
+
+    assert relayout_group_box(box) == "single"
+    assert isinstance(box.layout(), QVBoxLayout)
+    assert box.layout().count() == 1
+
+
+def test_relayout_group_box_rows_keeps_same_row_together(qapp):
+    """同一纵坐标的散件应落在同一个水平布局里, 不同行的垂直堆叠."""
+    host = QWidget()
+    left = QLabel("左")
+    right = QLineEdit()
+    bottom = QCheckBox("底部")
+    box = QGroupBox(host)
+    box.setGeometry(0, 0, 600, 200)
+    for child in (left, right):
+        child.setParent(box)
+        child.setGeometry(20, 30, 120, 30)
+    right.setGeometry(200, 30, 300, 30)
+    bottom.setParent(box)
+    bottom.setGeometry(20, 100, 200, 30)
+
+    assert relayout_group_box(box) == "rows"
+    layout = box.layout()
+    assert isinstance(layout, QVBoxLayout)
+    # 第一行是水平布局 (两个控件), 第二行是单个控件
+    first = layout.itemAt(0)
+    assert first.layout() is not None and first.layout().count() == 2
+    assert layout.itemAt(1).widget() is bottom
+
+
+def test_relayout_group_box_skips_when_layout_exists(qapp):
+    host = QWidget()
+    inner = QWidget()
+    box = _make_group_box(host, children=[inner])
+    relayout_group_box(box)
+    assert relayout_group_box(box) == "skip"
+
+
+def test_relayout_group_box_expands_nested_fixed_container(qapp):
+    """内部固定坐标的子容器自身没有 sizeHint, 需要递归展开, 否则会被压成 0 高."""
+    host = QWidget()
+    nested = QFrame()
+    inner_label = QLabel("说明")
+    inner_label.setParent(nested)
+    inner_label.setGeometry(10, 10, 200, 30)
+    box = _make_group_box(host, children=[nested])
+
+    assert nested.sizeHint().height() < 0, "前置条件: 未加布局时 sizeHint 应无效"
+    assert relayout_group_box(box) == "single"
+    assert nested.layout() is not None, "嵌套容器也应被展开"
+    assert nested.sizeHint().height() >= 0
+
+
+def test_relayout_scroll_content_clears_fixed_height(qapp):
+    """内容区的固定最小高度必须清掉, 否则 QScrollArea 无法按布局伸缩."""
+    content = QWidget()
+    content.setMinimumHeight(1800)
+    box_a = _make_group_box(content, children=[QLabel("a")])
+    box_b = _make_group_box(content, children=[QLabel("b")])
+    box_a.move(0, 0)
+    box_b.move(0, 300)
+
+    area = QScrollArea()
+    area.setWidget(content)
+    area.setWidgetResizable(False)
+
+    assert relayout_scroll_content(area) == 2
+    assert area.widgetResizable() is True
+    assert isinstance(content.layout(), QVBoxLayout)
+    assert content.minimumHeight() != 1800, "写死的最小高度必须被清掉"
+    assert content.minimumHeight() > 0, "高度应按内容重新算出来"
+
+
+def test_relayout_settings_tabs_wraps_scroll_area(qapp):
+    """每个 tab 内的滚动区应铺满 tab, 而不是保留固定尺寸."""
+    tabs = QTabWidget()
+    for _ in range(2):
+        tab = QWidget()
+        area = QScrollArea(tab)
+        area.setGeometry(0, 0, 700, 500)
+        content = QWidget()
+        content.setMinimumHeight(1200)
+        area.setWidget(content)
+        tabs.addTab(tab, "x")
+
+    assert relayout_settings_tabs(tabs) == 2
+    for index in range(tabs.count()):
+        tab = tabs.widget(index)
+        assert tab.layout() is not None
+        assert tab.layout().count() == 1

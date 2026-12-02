@@ -159,14 +159,13 @@ append_form_row(grid, row, spec) -> QWidget   # 往现有 QGridLayout 追加一�
 
 一期完成后，新增同类配置项（如再接入一个需要 cookie 的站点）只需在 `models.py` 加字段 + 在 `_setup_*` 加一行调用。
 
-### 二期
+### 二期（已完成，见第八节）
 
-按 tab 逐个迁移到 `QScrollArea + QFormLayout`：
+把配置页从固定坐标改为布局管理：
 
 - 消除写死的 `scrollAreaWidgetContents` 高度，内容自适应。
 - 修掉底部保存栏与内容区的 38px 重叠。
 - 每个 tab 迁移后必须通过 `tests/test_ui_manual_widgets.py`。
-- 迁移顺序建议按字段简单度：网络 → 下载 → NFO → 演员 → 翻译 → 字幕 → 水印 → 高级 → 刮削目录 → 命名 → 刮削模式 → 刮削网站。
 
 ### 三期
 
@@ -233,3 +232,69 @@ append_form_row(grid, row, spec) -> QWidget   # 往现有 QGridLayout 追加一�
 - `pytest tests/`：984 passed，27 skipped。
 - 离屏渲染核对几何：网络页 `gridLayout_10` 为 8 行（javdb / javbus / fc2ppvdb / avfan 各占「输入框 + 按钮」两行），内容高度 1780 大于子控件最低底边 1651，无截断；`label_baidu_appid` 的最小/最大尺寸与 alignment 和 `label_80` 完全一致，`lineEdit_baidu_appid` 的样式字符串与 `lineEdit_deepl_key` 逐字符相同。
 - `ruff format mdcx/ tests/` 与 `ruff check mdcx/ tests/` 均通过。
+
+## 八、二期实施记录
+
+二期的目标不是重写 12 个 tab 的控件，而是**在运行时把三层容器换成布局**。这样 `MDCx.py` 一行都不用改，`load_config` / `save_config` 里 800 多处 `self.Ui.<name>` 引用也完全不受影响。
+
+### 结构现状
+
+12 个 tab 的滚动内容区下只有 2~10 个直接子控件，且**全部是 QGroupBox**（NFO 页多一个散件）。分组内部共 60 个，其中 34 个只包一个 `layoutWidget`（内含 QGridLayout），26 个包着 `layoutWidget` 加若干散件（说明文字、按钮、复选框）。
+
+所以只需要改三层：
+
+```
+tab            → QVBoxLayout 包住 QScrollArea
+  scrollArea   → widgetResizable(True)
+    content    → QVBoxLayout 按原 y 顺序排布分组
+      groupBox → 单子控件: QVBoxLayout；多散件: 按 y 分行，同行进 QHBoxLayout
+```
+
+### 新增工具
+
+`mdcx/views/config_form.py`：
+
+| 函数 | 作用 |
+| --- | --- |
+| `relayout_group_box(container)` | 分组内部改布局，返回 `single` / `rows` / `skip`；对没有布局的子容器（如 `QFrame`）递归展开 |
+| `relayout_scroll_content(area)` | 内容区改垂直布局、清掉写死的最小高度、打开 `widgetResizable`、按堆叠语义重算高度 |
+| `relayout_settings_tabs(tab_widget)` | 每个 tab 内的滚动区铺满 tab |
+
+调用点只有一个：`Init_Ui()` 末尾的 `_relayout_settings_pages()`，此时运行时追加的控件（cookie 行、百度凭据）都已就位。
+
+### 同时删除的死代码
+
+布局接管后，手工挪位逻辑全部失效并已移除：
+
+- `_shift_children_below()`（模块级，一期抽出用于消除两份重复的下移循环）
+- `_expand_cookie_group()`（网络页 cookie 分组的坐标扩展）
+- `_setup_baidu_translate_ui()` 里的 `delta_y` 与三处 `setGeometry`
+
+`_setup_fc2ppvdb_cookie_ui` / `_setup_avfan_cookie_ui` 现在各只剩一次 `_append_cookie_row()` 调用。
+
+### 实施中遇到的三个坑
+
+1. **`QVBoxLayout.sizeHint()` 在 `hasHeightForWidth` 时取最大值而不是累加**。分组里有自动换行标签时 hfw 会一路向上传播，算出来的内容高度远小于实际需要（刮削网站页实测 964 vs 实际 1874），下半部分控件直接跑到可视区外。`_required_content_height()` 绕开该逻辑按「垂直堆叠」直接累加。
+2. **内容区残留 `setMinimumHeight`**。`MDCx.py` 给每个 `scrollAreaWidgetContents` 都写了固定最小高度（860~3660），不清掉的话 `setWidgetResizable(True)` 也无法按布局收缩。
+3. **`QPlainTextEdit` 的 `sizeHint` 固定是 192**。交给布局后 cookie 输入框会被拉到 192px 高，一个分组只能放下一两个站点。改为按字段声明的高度收口（工厂侧用 `MULTILINE_MAX_HEIGHT=96`，静态控件按原 `minimumHeight`）。
+
+另一个必须注意的点：`groupBox_35` 与 `layoutWidget2` 被站点优先级面板 `hide()` 了，计算内容高度时必须跳过隐藏控件，否则会多算 1000px 留下大块空白。
+
+### 效果
+
+- 12 个 tab 内容区高度全部由内容决定，不再有写死的数值。
+- 底部保存栏与滚动区的 38px 重叠消除（tab 容器高度收窄到 `label_config` 上沿）。
+- 12 个 tab 在 796px 宽度内不再溢出（原先右侧出现滚动箭头）。
+- 一级布局检查：12 个 tab「内容高度 ≥ 可见子控件底边」全部通过；分组级检查 0 溢出。
+
+### 验证结果
+
+- `pytest tests/`：994 passed，27 skipped（新增 6 个布局迁移测试）。
+- `ruff format mdcx/ tests/` 与 `ruff check mdcx/ tests/` 通过。
+- 离屏渲染逐 tab 核对：网络页 cookie 输入框回到约 80px 高、四个站点可依次滚动查看；翻译页百度两行与 DeepL 两行左对齐一致；刮削目录页路径框与「选择目录」按钮同行对齐。
+
+### 仍未处理（留给三期）
+
+- `MDCx.py` 里那 447 处 `setGeometry` 与写死的内容高度现在已是死数据，可以逐步清理。
+- 多散件分组现在是「按 y 分行」自动推断，个别分组的横向拉伸比例与原手排版略有差异，需要时再逐个微调。
+- 主窗口仍是 `setFixedSize`，窗口本身不可缩放；布局已就位，放开尺寸限制是后续可以单独做的事。
