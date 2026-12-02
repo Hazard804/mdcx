@@ -6,6 +6,7 @@ import threading
 import time
 import traceback
 import webbrowser
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -15,16 +16,12 @@ from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QFileDialog,
-    QHBoxLayout,
     QInputDialog,
-    QLabel,
     QLineEdit,
     QMainWindow,
     QMenu,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
-    QSizePolicy,
     QSystemTrayIcon,
     QTreeWidgetItem,
     QWidget,
@@ -46,6 +43,7 @@ from mdcx.config.enums import NfoInclude, Switch, Website
 from mdcx.config.extend import deal_url, get_movie_path_setting, parse_media_paths
 from mdcx.config.manager import manager
 from mdcx.config.resources import resources
+from mdcx.config.schema import get_field_spec
 from mdcx.consts import GITHUB_ISSUES_URL, GITHUB_RELEASES_URL, IS_WINDOWS, LOCAL_VERSION
 from mdcx.core.naming import NameRenderOptions, NamingTarget, render_name
 from mdcx.core.network_check import run_network_check
@@ -79,6 +77,7 @@ from mdcx.utils.file import (
     resolve_link_source_sync,
     resolve_success_record_source_sync,
 )
+from mdcx.views.config_form import FormRow, append_action_row, make_label
 from mdcx.views.MDCx import Ui_MDCx
 from mdcx.web_async import AsyncWebClient
 
@@ -114,6 +113,29 @@ def _stop_log_sink() -> None:
     if _LOG_SINK is not None:
         _LOG_SINK.stop()
         _LOG_SINK = None
+
+
+def _shift_children_below(
+    container: QWidget,
+    *,
+    threshold_y: int,
+    delta_y: int,
+    exclude: tuple[QWidget, ...] = (),
+    inclusive: bool = True,
+) -> None:
+    """把容器内纵向位置越过阈值的子控件整体下移, 为运行时插入的行让位.
+
+    配置页目前仍是固定坐标布局, 往既有分组里追加控件后必须手工挪开下方控件,
+    否则会互相遮挡. 网络页与翻译页原先各自复制了一遍这段循环, 集中到这里.
+    改成布局管理器后即可整体删除.
+    """
+    for child in container.children():
+        if not isinstance(child, QWidget) or child in exclude:
+            continue
+        geo = child.geometry()
+        matched = geo.y() >= threshold_y if inclusive else geo.y() > threshold_y
+        if matched:
+            child.setGeometry(geo.x(), geo.y() + delta_y, geo.width(), geo.height())
 
 
 class MyMAinWindow(QMainWindow):
@@ -299,12 +321,16 @@ class MyMAinWindow(QMainWindow):
         )
 
     # region Init
-    def _setup_fc2ppvdb_cookie_ui(self):
-        # 扩展 cookie 设置区域，并把下面分组整体下移，避免重叠
-        delta_y = 140
+    def _expand_cookie_group(self, *, delta_y: int, grid_height: int, label_y: int, url_y: int) -> None:
+        """扩展网络页的 cookie 分组, 并把下方内容整体下移, 为新插入的 cookie 行让位.
+
+        配置页仍是固定坐标布局, 追加控件必须手工挪开下方控件, 否则会互相遮挡.
+        坐标值属于既有布局, 这里只做参数化, 不做重排.
+        """
         group_geo = self.Ui.groupBox_10.geometry()
-        old_group_bottom = group_geo.y() + group_geo.height()
+        threshold_y = group_geo.y() + group_geo.height()
         self.Ui.groupBox_10.setGeometry(group_geo.x(), group_geo.y(), group_geo.width(), group_geo.height() + delta_y)
+
         content_geo = self.Ui.scrollAreaWidgetContents_wangluo.geometry()
         self.Ui.scrollAreaWidgetContents_wangluo.setGeometry(
             content_geo.x(),
@@ -312,176 +338,60 @@ class MyMAinWindow(QMainWindow):
             content_geo.width(),
             content_geo.height() + delta_y,
         )
-        for child in self.Ui.scrollAreaWidgetContents_wangluo.children():
-            if not isinstance(child, QWidget) or child is self.Ui.groupBox_10:
-                continue
-            child_geo = child.geometry()
-            if child_geo.y() >= old_group_bottom:
-                child.setGeometry(
-                    child_geo.x(),
-                    child_geo.y() + delta_y,
-                    child_geo.width(),
-                    child_geo.height(),
-                )
+        _shift_children_below(
+            self.Ui.scrollAreaWidgetContents_wangluo,
+            threshold_y=threshold_y,
+            delta_y=delta_y,
+            exclude=(self.Ui.groupBox_10,),
+        )
+
         grid_geo = self.Ui.gridLayoutWidget_10.geometry()
-        self.Ui.gridLayoutWidget_10.setGeometry(grid_geo.x(), grid_geo.y(), grid_geo.width(), 400)
-        self.Ui.label_75.setGeometry(60, 450, 611, 141)
-        self.Ui.label_get_cookie_url.setGeometry(130, 600, 430, 21)
-        self.Ui.label_7.setGeometry(60, 600, 71, 21)
+        self.Ui.gridLayoutWidget_10.setGeometry(grid_geo.x(), grid_geo.y(), grid_geo.width(), grid_height)
+        self.Ui.label_75.setGeometry(60, label_y, 611, 141)
+        self.Ui.label_get_cookie_url.setGeometry(130, url_y, 430, 21)
+        self.Ui.label_7.setGeometry(60, url_y, 71, 21)
 
-        self.Ui.label_fc2ppvdb_cookie = QLabel(self.Ui.gridLayoutWidget_10)
-        sizePolicy = QSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
-        sizePolicy.setHorizontalStretch(0)
-        sizePolicy.setVerticalStretch(0)
-        sizePolicy.setHeightForWidth(self.Ui.label_fc2ppvdb_cookie.sizePolicy().hasHeightForWidth())
-        self.Ui.label_fc2ppvdb_cookie.setSizePolicy(sizePolicy)
-        self.Ui.label_fc2ppvdb_cookie.setMinimumSize(130, 30)
-        self.Ui.label_fc2ppvdb_cookie.setMaximumSize(130, 16777215)
-        self.Ui.label_fc2ppvdb_cookie.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.Ui.label_fc2ppvdb_cookie.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTrailing | Qt.AlignmentFlag.AlignVCenter
+    def _append_cookie_row(self, key: str, *, row: int, title: str, placeholder: str) -> FormRow:
+        """按配置字段生成「标签 + cookie 多行框 + 检查cookie 按钮」.
+
+        控件名沿用原有命名并挂到 `self.Ui` 上, 保证 load_config / save_config 与信号连接
+        里的 `self.Ui.<name>` 引用不受影响.
+        """
+        spec = replace(get_field_spec(key), title=title, placeholder=placeholder)
+        form_row = append_action_row(self.Ui.gridLayout_10, row, spec, action_text="检查cookie")
+        widgets = {
+            f"label_{key}_cookie": form_row.label,
+            f"plainTextEdit_cookie_{key}": form_row.widget,
+            f"pushButton_check_{key}_cookie": form_row.button,
+            f"label_{key}_cookie_result": form_row.status,
+        }
+        for name, widget in widgets.items():
+            widget.setObjectName(name)
+            setattr(self.Ui, name, widget)
+        return form_row
+
+    def _setup_fc2ppvdb_cookie_ui(self):
+        """在 cookie 分组末尾追加 fc2ppvdb cookie 输入框."""
+        self._expand_cookie_group(delta_y=140, grid_height=400, label_y=450, url_y=600)
+        self._append_cookie_row(
+            "fc2ppvdb",
+            row=4,
+            title="fc2ppvdb：\n（登录状态）",
+            placeholder="FC2 独立刮削请填写 fc2ppvdb cookie",
         )
-        self.Ui.label_fc2ppvdb_cookie.setText("fc2ppvdb：\n（登录状态）")
-        self.Ui.label_fc2ppvdb_cookie.setObjectName("label_fc2ppvdb_cookie")
-        self.Ui.gridLayout_10.addWidget(self.Ui.label_fc2ppvdb_cookie, 4, 0, 1, 1)
-
-        self.Ui.plainTextEdit_cookie_fc2ppvdb = QPlainTextEdit(self.Ui.gridLayoutWidget_10)
-        sizePolicy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        sizePolicy.setHorizontalStretch(0)
-        sizePolicy.setVerticalStretch(0)
-        sizePolicy.setHeightForWidth(self.Ui.plainTextEdit_cookie_fc2ppvdb.sizePolicy().hasHeightForWidth())
-        self.Ui.plainTextEdit_cookie_fc2ppvdb.setSizePolicy(sizePolicy)
-        self.Ui.plainTextEdit_cookie_fc2ppvdb.setMinimumSize(400, 80)
-        self.Ui.plainTextEdit_cookie_fc2ppvdb.setStyleSheet(
-            " border: 1px solid rgba(0,0,0, 50);\n"
-            "                                border-radius: 1px;\n"
-            '                                font: "Courier";'
-        )
-        self.Ui.plainTextEdit_cookie_fc2ppvdb.setPlaceholderText("FC2 独立刮削请填写 fc2ppvdb cookie")
-        self.Ui.plainTextEdit_cookie_fc2ppvdb.setObjectName("plainTextEdit_cookie_fc2ppvdb")
-        self.Ui.gridLayout_10.addWidget(self.Ui.plainTextEdit_cookie_fc2ppvdb, 4, 1, 1, 1)
-
-        self.Ui.horizontalLayout_fc2ppvdb_cookie = QHBoxLayout()
-        self.Ui.horizontalLayout_fc2ppvdb_cookie.setObjectName("horizontalLayout_fc2ppvdb_cookie")
-        self.Ui.pushButton_check_fc2ppvdb_cookie = QPushButton(self.Ui.gridLayoutWidget_10)
-        sizePolicy = QSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        sizePolicy.setHorizontalStretch(0)
-        sizePolicy.setVerticalStretch(0)
-        sizePolicy.setHeightForWidth(self.Ui.pushButton_check_fc2ppvdb_cookie.sizePolicy().hasHeightForWidth())
-        self.Ui.pushButton_check_fc2ppvdb_cookie.setSizePolicy(sizePolicy)
-        self.Ui.pushButton_check_fc2ppvdb_cookie.setText("检查cookie")
-        self.Ui.pushButton_check_fc2ppvdb_cookie.setObjectName("pushButton_check_fc2ppvdb_cookie")
-        self.Ui.horizontalLayout_fc2ppvdb_cookie.addWidget(self.Ui.pushButton_check_fc2ppvdb_cookie)
-
-        self.Ui.label_fc2ppvdb_cookie_result = QLabel(self.Ui.gridLayoutWidget_10)
-        sizePolicy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        sizePolicy.setHorizontalStretch(0)
-        sizePolicy.setVerticalStretch(0)
-        sizePolicy.setHeightForWidth(self.Ui.label_fc2ppvdb_cookie_result.sizePolicy().hasHeightForWidth())
-        self.Ui.label_fc2ppvdb_cookie_result.setSizePolicy(sizePolicy)
-        self.Ui.label_fc2ppvdb_cookie_result.setMinimumSize(0, 0)
-        self.Ui.label_fc2ppvdb_cookie_result.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.Ui.label_fc2ppvdb_cookie_result.setText("")
-        self.Ui.label_fc2ppvdb_cookie_result.setAlignment(
-            Qt.AlignmentFlag.AlignLeading | Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        )
-        self.Ui.label_fc2ppvdb_cookie_result.setObjectName("label_fc2ppvdb_cookie_result")
-        self.Ui.horizontalLayout_fc2ppvdb_cookie.addWidget(self.Ui.label_fc2ppvdb_cookie_result)
-        self.Ui.gridLayout_10.addLayout(self.Ui.horizontalLayout_fc2ppvdb_cookie, 5, 1, 1, 1)
 
     def _setup_avfan_cookie_ui(self):
         """在 cookie 分组末尾追加 avfan cookie 输入框.
 
         avfan 的搜索接口已要求登录, 未配置 cookie 时搜索会被 302 到登录页, 只能拿到空结果.
         """
-        delta_y = 140
-        group_geo = self.Ui.groupBox_10.geometry()
-        old_group_bottom = group_geo.y() + group_geo.height()
-        self.Ui.groupBox_10.setGeometry(group_geo.x(), group_geo.y(), group_geo.width(), group_geo.height() + delta_y)
-        content_geo = self.Ui.scrollAreaWidgetContents_wangluo.geometry()
-        self.Ui.scrollAreaWidgetContents_wangluo.setGeometry(
-            content_geo.x(),
-            content_geo.y(),
-            content_geo.width(),
-            content_geo.height() + delta_y,
+        self._expand_cookie_group(delta_y=140, grid_height=540, label_y=590, url_y=740)
+        self._append_cookie_row(
+            "avfan",
+            row=6,
+            title="avfan：\n（登录状态）",
+            placeholder="avfan 搜索需要登录，请填写登录后的 cookie",
         )
-        # 与 fc2ppvdb 同样的处理: 把 cookie 分组下方的控件整体下移, 避免遮挡
-        for child in self.Ui.scrollAreaWidgetContents_wangluo.children():
-            if not isinstance(child, QWidget) or child is self.Ui.groupBox_10:
-                continue
-            child_geo = child.geometry()
-            if child_geo.y() >= old_group_bottom:
-                child.setGeometry(
-                    child_geo.x(),
-                    child_geo.y() + delta_y,
-                    child_geo.width(),
-                    child_geo.height(),
-                )
-        grid_geo = self.Ui.gridLayoutWidget_10.geometry()
-        self.Ui.gridLayoutWidget_10.setGeometry(grid_geo.x(), grid_geo.y(), grid_geo.width(), 540)
-        self.Ui.label_75.setGeometry(60, 590, 611, 141)
-        self.Ui.label_get_cookie_url.setGeometry(130, 740, 430, 21)
-        self.Ui.label_7.setGeometry(60, 740, 71, 21)
-
-        self.Ui.label_avfan_cookie = QLabel(self.Ui.gridLayoutWidget_10)
-        sizePolicy = QSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
-        sizePolicy.setHorizontalStretch(0)
-        sizePolicy.setVerticalStretch(0)
-        sizePolicy.setHeightForWidth(self.Ui.label_avfan_cookie.sizePolicy().hasHeightForWidth())
-        self.Ui.label_avfan_cookie.setSizePolicy(sizePolicy)
-        self.Ui.label_avfan_cookie.setMinimumSize(130, 30)
-        self.Ui.label_avfan_cookie.setMaximumSize(130, 16777215)
-        self.Ui.label_avfan_cookie.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.Ui.label_avfan_cookie.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTrailing | Qt.AlignmentFlag.AlignVCenter
-        )
-        self.Ui.label_avfan_cookie.setText("avfan：\n（登录状态）")
-        self.Ui.label_avfan_cookie.setObjectName("label_avfan_cookie")
-        self.Ui.gridLayout_10.addWidget(self.Ui.label_avfan_cookie, 6, 0, 1, 1)
-
-        self.Ui.plainTextEdit_cookie_avfan = QPlainTextEdit(self.Ui.gridLayoutWidget_10)
-        sizePolicy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        sizePolicy.setHorizontalStretch(0)
-        sizePolicy.setVerticalStretch(0)
-        sizePolicy.setHeightForWidth(self.Ui.plainTextEdit_cookie_avfan.sizePolicy().hasHeightForWidth())
-        self.Ui.plainTextEdit_cookie_avfan.setSizePolicy(sizePolicy)
-        self.Ui.plainTextEdit_cookie_avfan.setMinimumSize(400, 80)
-        self.Ui.plainTextEdit_cookie_avfan.setStyleSheet(
-            " border: 1px solid rgba(0,0,0, 50);\n"
-            "                                border-radius: 1px;\n"
-            '                                font: "Courier";'
-        )
-        self.Ui.plainTextEdit_cookie_avfan.setPlaceholderText("avfan 搜索需要登录，请填写登录后的 cookie")
-        self.Ui.plainTextEdit_cookie_avfan.setObjectName("plainTextEdit_cookie_avfan")
-        self.Ui.gridLayout_10.addWidget(self.Ui.plainTextEdit_cookie_avfan, 6, 1, 1, 1)
-
-        self.Ui.horizontalLayout_avfan_cookie = QHBoxLayout()
-        self.Ui.horizontalLayout_avfan_cookie.setObjectName("horizontalLayout_avfan_cookie")
-        self.Ui.pushButton_check_avfan_cookie = QPushButton(self.Ui.gridLayoutWidget_10)
-        sizePolicy = QSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        sizePolicy.setHorizontalStretch(0)
-        sizePolicy.setVerticalStretch(0)
-        sizePolicy.setHeightForWidth(self.Ui.pushButton_check_avfan_cookie.sizePolicy().hasHeightForWidth())
-        self.Ui.pushButton_check_avfan_cookie.setSizePolicy(sizePolicy)
-        self.Ui.pushButton_check_avfan_cookie.setText("检查cookie")
-        self.Ui.pushButton_check_avfan_cookie.setObjectName("pushButton_check_avfan_cookie")
-        self.Ui.horizontalLayout_avfan_cookie.addWidget(self.Ui.pushButton_check_avfan_cookie)
-
-        self.Ui.label_avfan_cookie_result = QLabel(self.Ui.gridLayoutWidget_10)
-        sizePolicy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        sizePolicy.setHorizontalStretch(0)
-        sizePolicy.setVerticalStretch(0)
-        sizePolicy.setHeightForWidth(self.Ui.label_avfan_cookie_result.sizePolicy().hasHeightForWidth())
-        self.Ui.label_avfan_cookie_result.setSizePolicy(sizePolicy)
-        self.Ui.label_avfan_cookie_result.setMinimumSize(0, 0)
-        self.Ui.label_avfan_cookie_result.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.Ui.label_avfan_cookie_result.setText("")
-        self.Ui.label_avfan_cookie_result.setAlignment(
-            Qt.AlignmentFlag.AlignLeading | Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        )
-        self.Ui.label_avfan_cookie_result.setObjectName("label_avfan_cookie_result")
-        self.Ui.horizontalLayout_avfan_cookie.addWidget(self.Ui.label_avfan_cookie_result)
-        self.Ui.gridLayout_10.addLayout(self.Ui.horizontalLayout_avfan_cookie, 7, 1, 1, 1)
 
     def _setup_baidu_translate_ui(self):
         delta_y = 70
@@ -501,17 +411,14 @@ class MyMAinWindow(QMainWindow):
             content_geo.x(), content_geo.y(), content_geo.width(), content_geo.height() + delta_y
         )
 
-        for child in self.Ui.scrollAreaWidgetContents_fanyi.children():
-            if not isinstance(child, QWidget) or child is self.Ui.groupBox_trans:
-                continue
-            child_geo = child.geometry()
-            if child_geo.y() > trans_geo.y():
-                child.setGeometry(
-                    child_geo.x(),
-                    child_geo.y() + delta_y,
-                    child_geo.width(),
-                    child_geo.height(),
-                )
+        # 这里用开区间: 只挪分组下方的控件, 分组自身的子控件由 layoutWidget_2 的伸展处理
+        _shift_children_below(
+            self.Ui.scrollAreaWidgetContents_fanyi,
+            threshold_y=trans_geo.y(),
+            delta_y=delta_y,
+            exclude=(self.Ui.groupBox_trans,),
+            inclusive=False,
+        )
 
         self.Ui.label_60.setText("填写 DeepL API / DeepLX URL / 百度 API 凭据后，才会生效；未填写时会自动跳过。")
         self.Ui.label_601.setText("填写 DeepL API / DeepLX URL / 百度 API 凭据后，才会生效；未填写时会自动跳过。")
@@ -522,35 +429,38 @@ class MyMAinWindow(QMainWindow):
         self.Ui.checkBox_baidu.setText("百度")
         self.Ui.horizontalLayout_20.addWidget(self.Ui.checkBox_baidu)
 
-        self.Ui.label_baidu_appid = QLabel(self.Ui.layoutWidget_2)
-        self.Ui.label_baidu_appid.setMinimumSize(self.Ui.label_80.minimumSize())
-        self.Ui.label_baidu_appid.setLayoutDirection(self.Ui.label_80.layoutDirection())
-        self.Ui.label_baidu_appid.setFrameShape(self.Ui.label_80.frameShape())
-        self.Ui.label_baidu_appid.setAlignment(self.Ui.label_80.alignment())
+        # 标签沿用既有 label_80 的宽度与对齐, 避免把栅格第 0 列撑宽;
+        # 输入框必须沿用 lineEdit_deepl_key 的尺寸策略与样式, 否则翻译页的列宽比例会变.
+        self.Ui.label_baidu_appid = make_label(
+            replace(get_field_spec("translate_config.baidu_appid"), title="百度 APP ID："),
+            self.Ui.layoutWidget_2,
+            align_to=self.Ui.label_80,
+        )
         self.Ui.label_baidu_appid.setObjectName("label_baidu_appid")
-        self.Ui.label_baidu_appid.setText("百度 APP ID：")
         self.Ui.gridLayout_32.addWidget(self.Ui.label_baidu_appid, 5, 0, 1, 1)
 
-        self.Ui.lineEdit_baidu_appid = QLineEdit(self.Ui.layoutWidget_2)
-        self.Ui.lineEdit_baidu_appid.setMinimumSize(self.Ui.lineEdit_deepl_key.minimumSize())
-        self.Ui.lineEdit_baidu_appid.setStyleSheet(self.Ui.lineEdit_deepl_key.styleSheet())
+        self.Ui.lineEdit_baidu_appid = self._clone_translate_line_edit()
         self.Ui.lineEdit_baidu_appid.setObjectName("lineEdit_baidu_appid")
         self.Ui.gridLayout_32.addWidget(self.Ui.lineEdit_baidu_appid, 5, 1, 1, 1)
 
-        self.Ui.label_baidu_key = QLabel(self.Ui.layoutWidget_2)
-        self.Ui.label_baidu_key.setMinimumSize(self.Ui.label_80.minimumSize())
-        self.Ui.label_baidu_key.setLayoutDirection(self.Ui.label_80.layoutDirection())
-        self.Ui.label_baidu_key.setFrameShape(self.Ui.label_80.frameShape())
-        self.Ui.label_baidu_key.setAlignment(self.Ui.label_80.alignment())
+        self.Ui.label_baidu_key = make_label(
+            replace(get_field_spec("translate_config.baidu_key"), title="百度密钥："),
+            self.Ui.layoutWidget_2,
+            align_to=self.Ui.label_80,
+        )
         self.Ui.label_baidu_key.setObjectName("label_baidu_key")
-        self.Ui.label_baidu_key.setText("百度密钥：")
         self.Ui.gridLayout_32.addWidget(self.Ui.label_baidu_key, 6, 0, 1, 1)
 
-        self.Ui.lineEdit_baidu_key = QLineEdit(self.Ui.layoutWidget_2)
-        self.Ui.lineEdit_baidu_key.setMinimumSize(self.Ui.lineEdit_deepl_key.minimumSize())
-        self.Ui.lineEdit_baidu_key.setStyleSheet(self.Ui.lineEdit_deepl_key.styleSheet())
+        self.Ui.lineEdit_baidu_key = self._clone_translate_line_edit()
         self.Ui.lineEdit_baidu_key.setObjectName("lineEdit_baidu_key")
         self.Ui.gridLayout_32.addWidget(self.Ui.lineEdit_baidu_key, 6, 1, 1, 1)
+
+    def _clone_translate_line_edit(self) -> QLineEdit:
+        """克隆翻译页既有的密钥输入框, 保证尺寸策略与样式和相邻行完全一致."""
+        edit = QLineEdit(self.Ui.layoutWidget_2)
+        edit.setMinimumSize(self.Ui.lineEdit_deepl_key.minimumSize())
+        edit.setStyleSheet(self.Ui.lineEdit_deepl_key.styleSheet())
+        return edit
 
     def Init_Ui(self): ...
 

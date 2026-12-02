@@ -635,11 +635,12 @@ class Config(BaseModel):
     timeout: int = Field(default=10, title="超时")
     retry: int = Field(default=3, title="重试")
     theporndb_api_token: str = Field(default="", title="Theporndb API令牌")
-    javdb: str = Field(default="", title="Javdb")
-    fc2ppvdb: str = Field(default="", title="FC2PPVDB")
-    javbus: str = Field(default="", title="Javbus")
+    # cookie 都很长且含换行, 界面统一用多行输入框; 这里声明一次, 避免每处手写控件类型
+    javdb: str = Field(default="", title="Javdb", json_schema_extra={"control": "multiline"})
+    fc2ppvdb: str = Field(default="", title="FC2PPVDB", json_schema_extra={"control": "multiline"})
+    javbus: str = Field(default="", title="Javbus", json_schema_extra={"control": "multiline"})
     # avfan 的搜索接口已要求登录, 匿名访问会被 302 到 /zh-CN/sign_in
-    avfan: str = Field(default="", title="Avfan")
+    avfan: str = Field(default="", title="Avfan", json_schema_extra={"control": "multiline"})
     # endregion
 
     # region: Log Settings

@@ -1,0 +1,235 @@
+# 配置层 Schema 驱动重构方案
+
+本文档用于指导把配置界面从「手写绝对坐标 + 三处手工读写」迁移到「单一声明 + 控件工厂生成」，目标是在不破坏现有 `self.Ui.<控件名>` 引用体系的前提下，把新增配置项的固定成本从「改 6 处」降到「声明 1 处」。
+
+## 一、问题现状
+
+### 1.1 体量
+
+| 位置 | 规模 |
+| --- | --- |
+| `mdcx/views/MDCx.py` | 11473 行，447 处 `setGeometry`，450 个 QLabel、167 个 QCheckBox、114 个 QLineEdit、107 个 QRadioButton |
+| `mdcx/controllers/main_window/main_window.py` | 3479 行，483 处 `self.Ui.` 直接引用 |
+| `mdcx/controllers/main_window/load_config.py` | 1125 行，414 处 `self.Ui.` |
+| `mdcx/controllers/main_window/save_config.py` | 771 行，338 处 `self.Ui.` |
+| `mdcx/config/models.py` | 1036 行，`default_config.json` 展开后 221 个叶子字段 |
+
+配置页由 12 个 tab 组成：刮削目录、刮削模式、刮削网站、下载、命名、翻译、字幕、水印、NFO、演员、网络、高级。
+
+### 1.2 同一个配置项要改 6 处
+
+新增一个配置项的完整路径：
+
+1. `mdcx/config/models.py` —— 加字段与默认值
+2. `resources/config/default_config.json` —— 加默认值
+3. `mdcx/config/enums.py` —— 若涉及新枚举，还要同时维护成员与 `names()` 列表
+4. `mdcx/views/MDCx.py` —— 手写标签、输入框、坐标，必要时重算所属 `scrollAreaWidgetContents` 的总高度并下移后续所有控件
+5. `mdcx/controllers/main_window/load_config.py` —— 手工 `setText` / `setChecked` / `setValue`
+6. `mdcx/controllers/main_window/save_config.py` —— 手工反向读取
+
+若该控件是运行时创建的，还要在 `tests/test_ui_manual_widgets.py` 的 `RUNTIME_CREATED` 白名单里登记。
+
+### 1.3 实测成本
+
+`feat: avfan 支持配置 cookie`（提交 `e30da5c`）本质只是「加一个填 cookie 的输入框」，实际改动 10 个文件 270 行，其中 `main_window.py` 独占 156 行，几乎全是重复的 Qt 样板代码。
+
+`feat: 为跳过失败文件增加界面开关`（提交 `f87368d`）是加一个复选框，也动了 4 个文件。
+
+最近 60 个提交里，配置相关文件的出现次数：`main_window.py` 10 次、`default_config.json` 9 次、`models.py` 9 次、`test_config_conversion.py` 8 次、`MDCx.py` 7 次、`enums.py` 6 次、`save_config.py` 5 次、`load_config.py` 5 次。加配置是全项目最高频的开发动作，每次都要交这笔固定税。
+
+### 1.4 已经暴露的静默故障
+
+- **内容被裁掉且不报错**：每个 tab 的 `scrollAreaWidgetContents` 高度是写死的（1260 / 1640 / 1770 / 2000 / 2470 / 2630 / 3660 …），且 `setWidgetResizable(False)`。新增控件后若忘记改高度，超出部分直接不可见，没有任何提示。
+- **tab 栏溢出**：12 个 tab 在 796px 宽度内已经放不下，右侧出现滚动箭头。
+- **底部栏遮挡**：配置页底部保存栏 `label_config` 位于 `y=620`、高 74，而滚动区高 658（`0..658`），两者重叠 38px，压住内容区。
+- **枚举标签错位风险**：`Switch` 有 20 个成员，但 `names()` 只有 19 项。当前靠 `zip` 截断「恰好」让废弃项没有标签，一旦新增成员时漏改 `names()`，所有后续标签会整体错位。
+
+### 1.5 已经有人在用补丁扛
+
+`main_window.py` 里有三个运行时手写 UI 函数：
+
+- `_setup_fc2ppvdb_cookie_ui`（约 100 行）
+- `_setup_avfan_cookie_ui`（约 90 行）
+- `_setup_baidu_translate_ui`（约 70 行）
+
+它们做的是同一件事：往已有 `QGridLayout` 追加「标签 + 输入框 + 校验按钮 + 结果标签」，并且各自把「把下方控件整体下移 delta_y」的逻辑复制了一遍。这说明痛点已经存在，只是没有统一方案。
+
+### 1.6 元数据在浪费
+
+`Config` 模型里已有 `title` 与部分 `description`，枚举已有 `names()` 中文标签，但 UI 全部另写一遍文案；`description` 从未展示；控件名是 `label_151`、`label_316` 这类自动编号，无法从名字判断用途。
+
+## 二、目标与非目标
+
+### 目标
+
+- 配置字段的「声明」只有一处：Pydantic 模型（含少量 UI 专有元数据）。
+- 从声明派生：Qt 控件、读取、写入、默认值、校验、字段说明。
+- 新增配置项不再需要手工计算坐标、手工改滚动区高度、手工登记控件名。
+- 为后续「配置搜索 / 字段级校验 / 布局自适应 / JSON Schema 导出」留出稳定基础。
+
+### 非目标
+
+- 不重写整个主窗口布局（固定坐标改布局管理器是二期之后的事）。
+- 不改变现有配置文件的存储格式与迁移流程（继续走 `migrations.py`）。
+- 不在本期迁移全部 12 个 tab，只迁移「本来就是运行时生成」的三处，验证工厂可用性。
+- 不改动 `self.Ui.<控件名>` 的引用方式，避免一次性破坏 800+ 处引用。
+
+## 三、架构设计
+
+分三层，自下而上：
+
+```
+mdcx/config/models.py        配置模型（真值来源，已有）
+        ↓ 反射
+mdcx/config/schema.py        字段元数据 FieldSpec（本期新增）
+        ↓ 消费
+mdcx/views/config_form.py    Qt 控件工厂（本期新增）
+        ↓ 产出
+配置页 / 运行时动态区域        控件实例（控件的读写由工厂负责）
+```
+
+关键约定：**控件实例与 FieldSpec 一起交给工厂读写**，业务代码不再逐个 `setText` / `isChecked`。
+
+### 3.1 FieldSpec
+
+`mdcx/config/schema.py` 提供：
+
+```python
+@dataclass(frozen=True, slots=True)
+class FieldSpec:
+    key: str                      # 配置字段名，也是 Config 的属性名
+    path: str                     # 点号路径，支持嵌套模型，如 translate_config.baidu_key
+    title: str                    # 中文标签，来自 Field(title=...)
+    description: str              # 说明文字，来自 Field(description=...)
+    control: ControlKind          # 控件类型
+    default: Any                  # 默认值
+    options: tuple[Option, ...]   # 下拉/多选项，单选枚举与 Literal 用
+    value_type: type | None       # 枚举类或基础类型
+    secret: bool                  # 是否敏感（密钥类，输入框用密码模式）
+```
+
+`ControlKind` 覆盖的控件类型：
+
+| ControlKind | 判定条件 | 控件 |
+| --- | --- | --- |
+| `BOOL` | `bool` | QCheckBox |
+| `INT` | `int` | QSpinBox |
+| `INT_SLIDER` | `int`，且 spec 显式指定范围 | QSlider + QLCDNumber |
+| `FLOAT` | `float` | QDoubleSpinBox |
+| `TEXT` | `str` | QLineEdit |
+| `MULTILINE` | `str`，且 spec 显式指定 | QPlainTextEdit |
+| `PATH` | `str`，且 spec 显式指定 | QLineEdit + 选择按钮 |
+| `SELECT` | `Literal[...]` / 单值 Enum | QComboBox |
+| `MULTI_SELECT` | `list[Enum]` | 多选 QCheckBox 组 |
+| `STR_LIST` | `list[str]` | QLineEdit（逗号分隔，经 `str_to_list`） |
+
+复杂结构（`dict[Website, SiteConfig]`、`dict[CrawlerField, FieldConfig]`、`type_field_configs`）不在自动生成范围，继续保留现有专用对话框（如 `site_priority_dialog.py`）。schema 层遇到这些类型直接跳过，不报错。
+
+### 3.2 枚举标签
+
+- 枚举有 `names()` 且长度与成员数一致 → 直接用。
+- 长度不一致 → 逐个成员回退到 `member.name`，并通过日志告警，**不静默截断**。
+- 没有 `names()`（如 `Website`、`Language`）→ 回退到 `member.name`，需要中文标签的字段在 spec 里显式传 `options` 覆盖。
+
+### 3.3 控件工厂
+
+`mdcx/views/config_form.py` 提供：
+
+```python
+create_widget(spec) -> QWidget          # 按 spec 造控件
+write_widget(spec, widget, value)       # 配置值 → 控件
+read_widget(spec, widget) -> Any        # 控件 → 配置值
+make_label(spec) -> QLabel              # 统一标签（130px 定宽、右对齐）
+append_form_row(grid, row, spec) -> QWidget   # 往现有 QGridLayout 追加一行
+```
+
+样式常量集中定义（标签最小宽度、右对齐、输入框圆角边框与 Courier 字体、多行框最小 400×80），替换掉三处 `_setup_*` 里手工复制的 QSS 字符串。
+
+`read_widget` 必须容错：非法输入返回默认值而不是抛异常，避免一个坏值让整页保存失败。
+
+## 四、分期计划
+
+### 一期（本文档对应实现）
+
+1. 新增 `mdcx/config/schema.py`：字段反射、控件类型推断、枚举选项解析。
+2. 新增 `mdcx/views/config_form.py`：控件工厂与读写。
+3. 用工厂重写三处运行时手写 UI，消除重复的下移逻辑。
+4. 新增 `tests/test_config_schema.py`：全字段可提取、枚举标签对齐、各类型 write→read 往返一致。
+5. 现有页面布局、控件名、`self.Ui.` 引用全部保持不变。
+
+一期完成后，新增同类配置项（如再接入一个需要 cookie 的站点）只需在 `models.py` 加字段 + 在 `_setup_*` 加一行调用。
+
+### 二期
+
+按 tab 逐个迁移到 `QScrollArea + QFormLayout`：
+
+- 消除写死的 `scrollAreaWidgetContents` 高度，内容自适应。
+- 修掉底部保存栏与内容区的 38px 重叠。
+- 每个 tab 迁移后必须通过 `tests/test_ui_manual_widgets.py`。
+- 迁移顺序建议按字段简单度：网络 → 下载 → NFO → 演员 → 翻译 → 字幕 → 水印 → 高级 → 刮削目录 → 命名 → 刮削模式 → 刮削网站。
+
+### 三期
+
+产品级改进：
+
+- 配置搜索（221 个字段目前只能靠翻 tab 找）。
+- 字段级实时校验与就地提示。
+- 悬停展示 `description`。
+- 导出 JSON Schema，供 CLI / 未来的 Web UI 复用（`todo.md` 中 rjsf 遗留项）。
+
+## 五、风险与验证
+
+| 风险 | 应对 |
+| --- | --- |
+| 控件名漂移导致 `self.Ui.xxx` 失效 | 一期不改任何现有控件名；改动后跑 `tests/test_ui_manual_widgets.py` |
+| 枚举 `names()` 与成员数不一致 | schema 层显式校验并回退 + 单元测试断言，暴露 `Switch` 现存问题 |
+| 读取容错导致脏值静默回退 | `read_widget` 回退时输出 warn 级日志，带上字段名 |
+| 固定坐标下移逻辑被改坏 | 抽出公共函数保持行为一致，改动后离屏渲染截图核对 |
+| 影响打包 | 只新增文件，不改 `pyproject.toml` 与构建脚本；新增文件均位于 `mdcx/` 包内，会被现有打包流程带上 |
+
+验证手段：
+
+- `python -m pytest tests/test_config_schema.py tests/test_ui_manual_widgets.py tests/test_config_conversion.py`
+- 离屏渲染配置页截图，确认三处动态区域没有重叠与截断
+- `ruff format mdcx/ tests/` 与 `ruff check mdcx/ tests/`
+
+## 六、一期验收标准
+
+- [x] `schema.py` 能枚举 `Config` 全部标量字段，无一抛异常。
+- [x] `Switch.names()` 长度不一致会被发现（测试或运行期告警）。
+- [x] `config_form.py` 对 10 种 `ControlKind` 均能 `create → write → read` 往返一致。
+- [x] 三处 `_setup_*` 改为调用工厂，控件名与行为不变，代码行数显著下降。
+- [x] `tests/test_ui_manual_widgets.py`、`tests/test_config_conversion.py`、`tests/test_config_schema.py` 全绿。
+- [x] 配置页离屏截图无重叠、无截断。
+
+## 七、一期实施记录
+
+### 交付物
+
+| 文件 | 状态 | 说明 |
+| --- | --- | --- |
+| `mdcx/config/schema.py` | 新增 | `ControlKind` / `Option` / `FieldSpec`、`iter_field_specs()`、`get_field_spec()`、`describe_unsupported()`、`check_enum_labels()` |
+| `mdcx/views/config_form.py` | 新增 | `create_widget()` / `read_widget()` / `write_widget()` / `make_label()` / `append_form_row()` / `append_action_row()` |
+| `tests/test_config_schema.py` | 新增 | 22 个用例，覆盖元数据提取、枚举标签、各控件往返、非法值回退 |
+| `mdcx/controllers/main_window/main_window.py` | 修改 | 三处 `_setup_*` 接入工厂，净减 87 行；抽出 `_shift_children_below()` 消除两份重复的下移循环 |
+| `mdcx/config/enums.py` | 修改 | 补齐 `Switch.names()` 缺失的废弃项标签 |
+| `mdcx/config/models.py` | 修改 | 四个 cookie 字段声明 `json_schema_extra={"control": "multiline"}` |
+
+### 覆盖情况
+
+`Config` 顶层 148 个字段中，142 个可自动生成控件，跳过的 6 个均在 `describe_unsupported()` 中给出原因：`field_configs` / `type_field_configs` / `site_configs`（键值集合）、`translate_config`（嵌套模型，`recursive=True` 可展开）、`timed_interval` / `rest_time`（时长类型）。
+
+### 实施中修正的两个既有问题
+
+1. **`Switch.names()` 少一项**：枚举有 20 个成员但只给了 19 个标签，原先靠 `zip` 截断「恰好」让废弃项没有标签。现在补齐，并由 `check_enum_labels()` 在测试里守住。
+2. **cookie 字段被推断成单行框**：`javdb` / `fc2ppvdb` / `javbus` / `avfan` 都是 `str`，反射出来是 `TEXT`（QLineEdit），但界面原本用的是 `QPlainTextEdit`。首次接入时 `set_avfan_cookie` 信号连接直接抛 `AttributeError`。改在模型侧声明 `control=multiline`，因为「这个字段要几行」属于字段自身属性，不该在每处调用点重复。
+
+### 与计划的偏差
+
+`_setup_baidu_translate_ui` 只部分接入：标签改用 `make_label(align_to=self.Ui.label_80)`，下移循环改用 `_shift_children_below`，但两个输入框仍通过 `_clone_translate_line_edit()` 复制 `lineEdit_deepl_key` 的尺寸策略与样式。原因是该区域插在既有 `gridLayout_32` 里，输入框的 `minimumSize(300, 30)` 与 `Fixed/Minimum` 尺寸策略会直接影响整列宽度，用工厂的默认策略会改变翻译页的列宽比例。待二期把该 tab 整体迁到布局管理器时一并解决。
+
+### 验证结果
+
+- `pytest tests/`：984 passed，27 skipped。
+- 离屏渲染核对几何：网络页 `gridLayout_10` 为 8 行（javdb / javbus / fc2ppvdb / avfan 各占「输入框 + 按钮」两行），内容高度 1780 大于子控件最低底边 1651，无截断；`label_baidu_appid` 的最小/最大尺寸与 alignment 和 `label_80` 完全一致，`lineEdit_baidu_appid` 的样式字符串与 `lineEdit_deepl_key` 逐字符相同。
+- `ruff format mdcx/ tests/` 与 `ruff check mdcx/ tests/` 均通过。
