@@ -744,10 +744,10 @@ def _open_priority_editor(window: "MyMAinWindow", scraping_type: FixedScrapingTy
 
 
 def _hide_legacy_field_website_group(window: "MyMAinWindow") -> None:
+    """隐藏被站点优先级面板取代的旧「字段刮削网站」分组。
+
+    内容区高度由 `_relayout_settings_pages()` 按可见控件重新计算, 这里不再手工
+    撑高: 隐藏后的分组会被高度计算跳过, 手工设过的高度反而会留下空白。
+    """
     window.Ui.groupBox_35.hide()
     window.Ui.layoutWidget2.hide()
-    window.Ui.scrollAreaWidgetContents_guaxiaowangzhan.setMinimumHeight(1330)
-    window.Ui.scrollAreaWidgetContents_guaxiaowangzhan.resize(
-        window.Ui.scrollAreaWidgetContents_guaxiaowangzhan.width(),
-        1330,
-    )

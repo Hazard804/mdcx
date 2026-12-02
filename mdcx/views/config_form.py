@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QRadioButton,
     QScrollArea,
     QSizePolicy,
     QSlider,
@@ -424,10 +425,35 @@ GROUP_BOX_MARGINS = (20, 30, 20, 20)
 # 滚动内容区留白与分组间距; 间距取 18 接近原先手工排版的疏密
 CONTENT_MARGINS = (30, 20, 30, 20)
 CONTENT_SPACING = 18
-# 判定两个散件是否处于同一行的纵坐标容差
-ROW_TOLERANCE = 8
+# 判定两个散件是否处于同一行的纵坐标容差; 设计稿里同一行的按钮与输入框常差 10px
+# (按钮高 40 居中, 输入框高 30), 容差取小了会把它们拆成两行
+ROW_TOLERANCE = 12
 # 递归展开固定坐标子容器的最大层数, 防止异常自引用结构无限递归
 MAX_RELAYOUT_DEPTH = 3
+# 「复选框/单选钮 + 说明文字」这类纯文本行的最小行高
+COMPACT_ROW_HEIGHT = 28
+# Qt 的尺寸上限, 用于把设计稿里限死的最大宽/高放开
+WIDGET_SIZE_MAX = 16777215
+
+
+_TEXTUAL_WIDGETS = (QCheckBox, QRadioButton, QLabel)
+
+
+def _apply_row_size_policy(widget: QWidget, design_width: int) -> None:
+    """按「行内角色」给控件设定尺寸策略.
+
+    按坐标重排后, 所有控件都会拿到 `Preferred` 策略, 按钮会被拉成整行宽的横条,
+    输入框反而可能缩到很小. 这里按设计稿宽度还原各自的角色:
+
+    - 按钮/下拉框: 固定为设计宽度, 只占该占的位置;
+    - 输入框/多行框: 横向伸展, 吃掉行内剩余空间.
+    """
+    if design_width <= 0:
+        return
+    if isinstance(widget, (QPushButton, QComboBox)):
+        widget.setFixedWidth(design_width)
+    elif isinstance(widget, (QLineEdit, QPlainTextEdit)):
+        widget.setSizePolicy(QSizePolicy.Policy.Expanding, widget.sizePolicy().verticalPolicy())
 
 
 def relayout_group_box(
@@ -470,6 +496,7 @@ def relayout_group_box(
         return "single"
 
     children.sort(key=lambda child: (child.geometry().y(), child.geometry().x()))
+    design_widths = {child: child.geometry().width() for child in children}
     rows: list[list[QWidget]] = []
     for child in children:
         if rows and abs(rows[-1][0].geometry().y() - child.geometry().y()) <= ROW_TOLERANCE:
@@ -481,15 +508,43 @@ def relayout_group_box(
     layout.setContentsMargins(*margins)
     layout.setSpacing(8)
     for row in rows:
+        # 行内按横坐标排序: 容差合并会把 y 更小的按钮先收进来, 不排序会让按钮跑到最左边
+        row.sort(key=lambda child: child.geometry().x())
         if len(row) == 1:
+            _apply_row_size_policy(row[0], design_widths[row[0]])
             layout.addWidget(row[0])
             continue
         line = QHBoxLayout()
         line.setSpacing(8)
         for child in row:
+            _apply_row_size_policy(child, design_widths[child])
             line.addWidget(child)
         layout.addLayout(line)
     return "rows"
+
+
+def normalize_compact_rows(container: QWidget, *, min_height: int = COMPACT_ROW_HEIGHT) -> int:
+    """给「复选框/单选钮 + 说明文字」的紧凑列表行补足最小行高.
+
+    这类列表在设计器里靠容器的固定高度把多余空间均分给各行, 视觉行高约 28px.
+    改成布局后容器只拿到 `sizeHint()` 的 16px, 每行挤成一条, 可读性与点击区域都退化.
+    这里只处理「行内全是文本类控件」的水平布局: 含输入框、按钮的行不受影响.
+
+    Returns:
+        实际调整过的行数.
+    """
+    adjusted = 0
+    for line in container.findChildren(QHBoxLayout):
+        widgets = [line.itemAt(index).widget() for index in range(line.count()) if line.itemAt(index)]
+        widgets = [widget for widget in widgets if widget is not None]
+        if not widgets or not all(isinstance(widget, _TEXTUAL_WIDGETS) for widget in widgets):
+            continue
+        if any(widget.minimumHeight() >= min_height for widget in widgets):
+            continue
+        for widget in widgets:
+            widget.setMinimumHeight(min_height)
+        adjusted += 1
+    return adjusted
 
 
 def _required_content_height(layout: QVBoxLayout) -> int:
@@ -542,6 +597,9 @@ def relayout_scroll_content(
         policy = child.sizePolicy()
         policy.setVerticalPolicy(QSizePolicy.Policy.Maximum)
         child.setSizePolicy(policy)
+        # 设计稿按固定坐标给分组限过最大宽度 (如 739), 布局化后应当跟随窗口铺满
+        if child.maximumWidth() < WIDGET_SIZE_MAX:
+            child.setMaximumWidth(WIDGET_SIZE_MAX)
         layout.addWidget(child)
     # 用末尾弹簧实现「顶部对齐」; 不要用 setAlignment, 它会让布局的最小高度算错
     layout.addStretch(1)

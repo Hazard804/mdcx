@@ -26,9 +26,11 @@ def Init_Ui(self: "MyMAinWindow"):
     self.setWindowIcon(QIcon(resources.icon_ico))  # 设置任务栏图标
     self.setWindowOpacity(1.0)  # 设置窗口透明度
     if IS_WINDOWS:
-        self.setFixedSize(
-            self.width(), self.height()
-        )  # 禁止调整窗口大小(mac 平台禁止后最小化没反应，恢复时顶部会残留标题栏)
+        # 允许拉伸窗口; 最小尺寸保持原设计, 再小会挤坏仍未布局化页面的固定坐标
+        self.setMinimumSize(1089, 700)
+    else:
+        # mac 平台禁止调整大小后最小化没反应，恢复时顶部会残留标题栏
+        self.setFixedSize(self.width(), self.height())
     self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)  # 设置窗口背景透明
     self.Ui.progressBar_scrape.setValue(0)  # 进度条清0
     self.Ui.progressBar_scrape.setTextVisible(False)  # 不显示进度条文字
@@ -130,7 +132,8 @@ def Init_Ui(self: "MyMAinWindow"):
     self.Ui.widget_nfo.resize(791, 681)
     self.Ui.widget_nfo.hide()
     setup_site_priority_ui(self)
-    # 运行时追加的控件都已就位, 最后统一把配置页改成布局管理
+    # 运行时追加的控件都已就位, 先把页面级容器改成布局, 再处理配置页内部
+    self._apply_adaptive_layout()
     self._relayout_settings_pages()
 
 

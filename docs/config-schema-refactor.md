@@ -298,3 +298,71 @@ tab            → QVBoxLayout 包住 QScrollArea
 - `MDCx.py` 里那 447 处 `setGeometry` 与写死的内容高度现在已是死数据，可以逐步清理。
 - 多散件分组现在是「按 y 分行」自动推断，个别分组的横向拉伸比例与原手排版略有差异，需要时再逐个微调。
 - 主窗口仍是 `setFixedSize`，窗口本身不可缩放；布局已就位，放开尺寸限制是后续可以单独做的事。
+
+## 九、遗留清理与窗口可缩放
+
+二期末尾留了三项：配置页死数据、多散件分组的拉伸比例、主窗口不可缩放。这一节记录它们的处理方式。
+
+### 9.1 清掉配置页的固定尺寸死数据
+
+`MDCx.py` 里 12 个配置 tab 各有一对：
+
+```python
+self.scrollArea_N.setWidgetResizable(False)
+self.scrollAreaWidgetContents_X.setGeometry(QtCore.QRect(0, 0, 760, 1770))
+```
+
+布局接管后这两行只剩「误导后来者以为还要维护高度」的作用。改为 `setWidgetResizable(True)` 并删除内容区的 `setGeometry`，让文件本身表达的意图与运行时一致。
+
+`site_priority_dialog._hide_legacy_field_website_group()` 里那两行 `setMinimumHeight(1330)` + `resize()` 同理删除——隐藏的分组会被高度计算跳过，手工撑高只会留下空白。
+
+### 9.2 多散件分组的三个排版问题
+
+「按 y 分行」的推断在工具页暴露了三个问题，都已收口在 `config_form.py`：
+
+| 问题 | 原因 | 处理 |
+| --- | --- | --- |
+| 按钮被拉成整行横条 | 交给布局后控件拿到的都是 `Preferred` | `_apply_row_size_policy()`：按钮/下拉框按设计宽度固定，输入框改 `Expanding` |
+| 同一行的按钮跑到最左边 | 容差合并时 y 更小的按钮先入行，行内没有排序 | 分行后按 `x` 再排一次 |
+| 按钮与输入框被拆成两行 | 设计稿里按钮高 40 居中、输入框高 30，y 差 10 | `ROW_TOLERANCE` 由 8 调到 12 |
+
+### 9.3 紧凑列表行被压扁
+
+下载页「图片下载失败时…」那组复选框，原先靠容器的固定高度把多余空间均分到各行（视觉行高约 28px）。改成布局后容器只拿到 `sizeHint()` 的 16px，每行挤成一条。
+
+`normalize_compact_rows()` 只处理「行内全是 `QCheckBox` / `QRadioButton` / `QLabel`」的水平布局，把行高补到 28；含输入框、按钮的行不受影响。
+
+### 9.4 窗口可缩放
+
+`Init_Ui` 里的 `setFixedSize()`（mac 平台保留）改为 `setMinimumSize(1089, 700)`，然后在 `Init_Ui` 末尾调用 `_apply_adaptive_layout()`：
+
+```
+centralwidget   QHBoxLayout：[侧边栏固定 210] + [stackedWidget 伸展]
+  widget_setting  QVBoxLayout：[导航按钮 341] + 弹簧 + [版本信息贴底]
+  page_setting    QVBoxLayout：[tabWidget 伸展] + [底部保存栏 74]
+  page_log        QVBoxLayout：[按钮行] + log_view_main(3) + log_view_request(2)
+  page_net        QVBoxLayout：[按钮行] + log_view_net
+  page_tool       QVBoxLayout：[scrollArea_10] + 复用 relayout_*
+  page_about      QVBoxLayout：[textBrowser_about]
+  page_main       保持绝对坐标，只让路径行与右侧结果列表跟随
+```
+
+**主界面为什么不做整体布局**：封面区里的海报由刮削结果按图片实际尺寸 `resize()`（`label_poster.resize(poster_pix[3], poster_pix[4])`），交给布局会被布局覆盖，所以只把富余的宽高让给右侧结果列表，信息区位置不变。
+
+### 9.5 实施中遇到的坑
+
+1. **`QPushButton` 在这套 QSS 下的 `sizeHint` 只有 20px 左右**。底部保存栏交给布局后，「保存」被压成一个字。按设计稿宽度设 `setMinimumWidth()` 兜住。
+2. **隐藏页面不会执行布局**。`stackedWidget` 里没显示的页面，其子控件几何仍是设计值，`_place_floating_widgets()` 拿到的是旧尺寸；改为 `currentChanged` + `QTimer.singleShot(0)`，等布局落定再摆。
+3. **`QGroupBox` 挂着设计稿的 `setMaximumSize(739, …)`**。布局化后分组宽度卡在 739，右侧留一大条空白；`relayout_scroll_content()` 里把最大宽度放开。
+4. **`LogView` 的 `sizePolicy` 是 `Preferred`**，不改成 `Expanding` 就停在 `sizeHint` 高度，日志页底部一直空着。
+5. **无边框窗口没有系统边框**。默认配置就是 `window_title=hide`，`setFixedSize` 去掉后窗口会彻底拉不动；在 `nativeEvent` 里接管 Windows 的 `WM_NCHITTEST`，直接回 hit-test 结果让系统处理边缘缩放，非 Windows 走 `startSystemResize()` 兜底。
+
+### 9.6 窗口尺寸记忆
+
+尺寸写到配置目录的 `ui_state.json`（`manager.data_folder`），不污染 `config.json`：这不是一项需要用户理解的配置，放在配置文件里反而要跟着走迁移流程。`showEvent` 只在首次显示时恢复，从托盘恢复保持当前大小。
+
+### 9.7 验证
+
+- `pytest tests/`：1003 passed，27 skipped（新增 `tests/test_window_layout.py` 9 个用例）。
+- 离屏渲染 1089×700 / 1280×800 / 1600×1000 三档，6 个页面 × 12 个配置 tab 逐张核对：滚动区「内容高度 ≥ 可见子控件底边」全部通过，分组级 0 溢出。
+- `ruff check mdcx/ tests/` 与 `ruff format` 通过。
