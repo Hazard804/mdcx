@@ -309,7 +309,15 @@ async def _is_existing_poster_better_than_youma_crop(
     result: CrawlersResult,
     other: OtherInfo,
     media_context: MediaResourceContext | None = None,
+    *,
+    require_portrait: bool = False,
 ) -> bool:
+    """现有 Poster 是否不弱于 thumb 右裁剪.
+
+    require_portrait=True 时会拒绝横版封面: 面积再大也是左右留白的构图, 不能直接当海报.
+    仅在决定「是否允许直下」时开启; 判断「要不要再搜 Amazon 高清图」时保持原逻辑,
+    避免改变既有的搜索行为与耗时.
+    """
     poster_size = await _get_image_size(result.poster, media_context)
     if not _is_known_image_size(poster_size):
         LogBuffer.log().write("\n 🖼 Amazon搜索：当前 Poster 尺寸未知，继续搜索高清图")
@@ -319,9 +327,7 @@ async def _is_existing_poster_better_than_youma_crop(
     if not _is_known_image_size(crop_size):
         return True
 
-    # 横版封面不能当海报: 面积再大也是左右留白的构图, 直接改用 thumb 裁剪
-    # 只在有可裁剪源图时生效, 避免用户没下载剧照时海报直接失败
-    if not _is_portrait_poster(poster_size):
+    if require_portrait and not _is_portrait_poster(poster_size):
         LogBuffer.log().write(f"\n 🖼 Poster策略: 当前 Poster{poster_size} 为横版图，改用 thumb 裁剪")
         return False
 
@@ -1077,7 +1083,8 @@ async def _allow_youma_direct_poster_without_auto_best(
 ) -> None:
     if result.scraping_type != FixedScrapingType.YOUMA or result.image_download or not result.poster:
         return
-    if await _is_existing_poster_better_than_youma_crop(result, other, media_context):
+    # 直下决定要求竖版构图: 横版封面即使面积更大也不能当海报
+    if await _is_existing_poster_better_than_youma_crop(result, other, media_context, require_portrait=True):
         result.image_download = True
         LogBuffer.log().write("\n 🖼 Poster策略: 当前 Poster 不弱于 thumb 右裁剪，允许直下")
 

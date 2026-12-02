@@ -51,7 +51,7 @@ def test_select_best_candidate_prefers_portrait_even_if_smaller_area():
 
 @pytest.mark.asyncio
 async def test_landscape_poster_is_not_better_than_youma_crop(monkeypatch: pytest.MonkeyPatch):
-    """横版封面即使面积更大, 也不能判为「不弱于右裁剪」."""
+    """横版封面即使面积更大, 也不能作为「允许直下」的依据."""
 
     async def fake_get_image_size(url, media_context=None):
         return 800, 537
@@ -65,7 +65,26 @@ async def test_landscape_poster_is_not_better_than_youma_crop(monkeypatch: pytes
     result = CrawlersResult.empty()
     result.poster = "https://airav.io/storage/cover/big/188555.jpg"
 
-    assert await _is_existing_poster_better_than_youma_crop(result, OtherInfo.empty()) is False
+    assert await _is_existing_poster_better_than_youma_crop(result, OtherInfo.empty(), require_portrait=True) is False
+
+
+@pytest.mark.asyncio
+async def test_amazon_skip_judgement_keeps_original_area_rule(monkeypatch: pytest.MonkeyPatch):
+    """是否再搜 Amazon 高清图仍按面积判断, 不因构图新增网络请求."""
+
+    async def fake_get_image_size(url, media_context=None):
+        return 800, 537
+
+    async def fake_crop_size(path):
+        return 379, 537
+
+    monkeypatch.setattr("mdcx.core.web._get_image_size", fake_get_image_size)
+    monkeypatch.setattr("mdcx.core.web._get_thumb_right_crop_size_from_path", fake_crop_size)
+
+    result = CrawlersResult.empty()
+    result.poster = "https://airav.io/storage/cover/big/188555.jpg"
+
+    assert await _is_existing_poster_better_than_youma_crop(result, OtherInfo.empty()) is True
 
 
 def test_select_best_candidate_without_crop_source_keeps_landscape():
@@ -92,7 +111,7 @@ async def test_landscape_poster_without_thumb_keeps_direct_download(monkeypatch:
     result = CrawlersResult.empty()
     result.poster = "https://airav.io/storage/cover/big/188555.jpg"
 
-    assert await _is_existing_poster_better_than_youma_crop(result, OtherInfo.empty()) is True
+    assert await _is_existing_poster_better_than_youma_crop(result, OtherInfo.empty(), require_portrait=True) is True
 
 
 @pytest.mark.asyncio
@@ -111,7 +130,7 @@ async def test_portrait_poster_still_compared_by_area(monkeypatch: pytest.Monkey
     result = CrawlersResult.empty()
     result.poster = "https://example.test/poster.jpg"
 
-    assert await _is_existing_poster_better_than_youma_crop(result, OtherInfo.empty()) is True
+    assert await _is_existing_poster_better_than_youma_crop(result, OtherInfo.empty(), require_portrait=True) is True
 
 
 @pytest.mark.asyncio
@@ -130,7 +149,7 @@ async def test_square_poster_keeps_direct_download(monkeypatch: pytest.MonkeyPat
     result = CrawlersResult.empty()
     result.poster = "https://example.test/square.jpg"
 
-    assert await _is_existing_poster_better_than_youma_crop(result, OtherInfo.empty()) is True
+    assert await _is_existing_poster_better_than_youma_crop(result, OtherInfo.empty(), require_portrait=True) is True
 
 
 @pytest.mark.asyncio
@@ -149,4 +168,4 @@ async def test_four_three_poster_keeps_direct_download(monkeypatch: pytest.Monke
     result = CrawlersResult.empty()
     result.poster = "https://example.test/4x3.jpg"
 
-    assert await _is_existing_poster_better_than_youma_crop(result, OtherInfo.empty()) is True
+    assert await _is_existing_poster_better_than_youma_crop(result, OtherInfo.empty(), require_portrait=True) is True
