@@ -25,6 +25,7 @@ from pydantic import AnyUrl, BaseModel
 from pydantic.fields import FieldInfo
 
 from .models import Config
+from .pages import FIELD_PAGES, HIDDEN_FIELDS
 
 
 class ControlKind(StrEnum):
@@ -379,3 +380,59 @@ def check_enum_labels(model: type[BaseModel] = Config) -> list[str]:
             if _is_enum_type(item):
                 check(item)
     return problems
+
+
+@dataclass(frozen=True, slots=True)
+class FieldMatch:
+    """搜索命中的配置项及其页面归属."""
+
+    spec: FieldSpec
+    page: str
+    """所属页面名; 为空表示尚未归类."""
+
+    @property
+    def label(self) -> str:
+        return self.page or "未归类"
+
+
+def search_fields(keyword: str, *, limit: int = 30) -> list[FieldMatch]:
+    """按关键字搜索配置项.
+
+    匹配范围是字段名、中文标签、说明文字与所属页面。排序优先级为
+    「标签前缀 > 标签包含 > 字段名包含 > 说明包含 > 页面包含」, 同权重保持 schema 顺序,
+    这样输入「代理」时「代理地址」排在「CF Bypass 代理」前面。
+
+    Args:
+        keyword: 用户输入; 首尾空白会被忽略, 空串返回空列表.
+        limit: 最多返回多少项, 避免下拉列表过长.
+
+    Returns:
+        命中项列表, 已按相关度排序.
+    """
+    term = keyword.strip().lower()
+    if not term:
+        return []
+
+    ranked: list[tuple[int, int, FieldMatch]] = []
+    for index, spec in enumerate(iter_field_specs(recursive=True)):
+        if spec.key in HIDDEN_FIELDS:
+            continue
+        # 嵌套字段 (如 translate_config.baidu_key) 用顶层字段名回落到所属页面
+        page = FIELD_PAGES.get(spec.key) or FIELD_PAGES.get(spec.path.split(".")[0], "")
+        title = (spec.title or "").lower()
+        if title.startswith(term):
+            rank = 0
+        elif term in title:
+            rank = 1
+        elif term in spec.key.lower():
+            rank = 2
+        elif term in (spec.description or "").lower():
+            rank = 3
+        elif term in page.lower():
+            rank = 4
+        else:
+            continue
+        ranked.append((rank, index, FieldMatch(spec=spec, page=page)))
+
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in ranked[:limit]]

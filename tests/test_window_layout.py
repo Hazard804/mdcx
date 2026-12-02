@@ -138,3 +138,14 @@ def test_page_log_has_vertical_layout(window):
     layout = window.Ui.page_log.layout()
     assert isinstance(layout, QVBoxLayout)
     assert layout.count() == 3  # 顶部按钮行 + 两段日志
+
+
+def test_field_binding_widgets_exist(window):
+    """搜索跳转依赖的「字段 → 控件」绑定表不能引用已删除/改名的控件."""
+    from PyQt6.QtWidgets import QWidget
+
+    from mdcx.config.pages import FIELD_WIDGETS
+
+    # 绑定表里既有配置页的控件, 也有工具页/主界面的
+    missing = [name for name in FIELD_WIDGETS.values() if window.findChild(QWidget, name) is None]
+    assert not missing, f"绑定表里的控件已不存在: {missing}"

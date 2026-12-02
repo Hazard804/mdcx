@@ -636,11 +636,31 @@ class Config(BaseModel):
     retry: int = Field(default=3, title="重试")
     theporndb_api_token: str = Field(default="", title="Theporndb API令牌")
     # cookie 都很长且含换行, 界面统一用多行输入框; 这里声明一次, 避免每处手写控件类型
-    javdb: str = Field(default="", title="Javdb", json_schema_extra={"control": "multiline"})
-    fc2ppvdb: str = Field(default="", title="FC2PPVDB", json_schema_extra={"control": "multiline"})
-    javbus: str = Field(default="", title="Javbus", json_schema_extra={"control": "multiline"})
+    javdb: str = Field(
+        default="",
+        title="Javdb",
+        description="Javdb 登录后的 cookie，用于抓取需要登录才能查看的页面",
+        json_schema_extra={"control": "multiline"},
+    )
+    fc2ppvdb: str = Field(
+        default="",
+        title="FC2PPVDB",
+        description="FC2PPVDB 登录后的 cookie，用于抓取 FC2 番号详情",
+        json_schema_extra={"control": "multiline"},
+    )
+    javbus: str = Field(
+        default="",
+        title="Javbus",
+        description="Javbus 登录后的 cookie，用于抓取需要登录才能查看的页面",
+        json_schema_extra={"control": "multiline"},
+    )
     # avfan 的搜索接口已要求登录, 匿名访问会被 302 到 /zh-CN/sign_in
-    avfan: str = Field(default="", title="Avfan", json_schema_extra={"control": "multiline"})
+    avfan: str = Field(
+        default="",
+        title="Avfan",
+        description="Avfan 登录后的 cookie；匿名访问会被跳转到登录页，只能拿到空结果",
+        json_schema_extra={"control": "multiline"},
+    )
     # endregion
 
     # region: Log Settings

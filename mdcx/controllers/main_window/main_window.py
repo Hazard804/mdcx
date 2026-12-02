@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QInputDialog,
+    QLabel,
     QLineEdit,
     QMainWindow,
     QMenu,
@@ -50,6 +51,7 @@ from mdcx.base.web_sync import get_text_sync
 from mdcx.config.enums import NfoInclude, Switch, Website
 from mdcx.config.extend import deal_url, get_movie_path_setting, parse_media_paths
 from mdcx.config.manager import manager
+from mdcx.config.pages import FIELD_WIDGETS
 from mdcx.config.resources import resources
 from mdcx.config.schema import get_field_spec
 from mdcx.consts import GITHUB_ISSUES_URL, GITHUB_RELEASES_URL, IS_WINDOWS, LOCAL_VERSION
@@ -630,6 +632,168 @@ class MyMAinWindow(QMainWindow):
         """等这一轮布局完成后再摆浮动控件, 否则拿到的还是旧尺寸."""
         QTimer.singleShot(0, self._place_floating_widgets)
 
+    # region 配置项搜索
+    def _open_config_search(self) -> None:
+        """打开配置项搜索浮层 (Ctrl+F)."""
+        from mdcx.views.config_search import ConfigSearchDialog
+
+        if getattr(self, "_config_search_dialog", None) is None:
+            self._config_search_dialog = ConfigSearchDialog(self)
+            self._config_search_dialog.field_selected.connect(self._jump_to_config_field)
+        dialog = self._config_search_dialog
+        dialog.prepare()
+        dialog.adjustSize()
+        frame = dialog.frameGeometry()
+        frame.moveCenter(self.frameGeometry().center())
+        dialog.move(frame.topLeft())
+        dialog.show()
+        dialog.raise_()
+
+    def _jump_to_config_field(self, match) -> None:
+        """切到字段所在页面, 滚动到位并高亮."""
+        container, target = self._locate_config_field(match)
+        if container is None:
+            signal_qt.show_log_text(f"\n 📍 「{match.spec.title}」位于「{match.label}」，无法定位\n")
+            return
+
+        page_index = self.Ui.stackedWidget.indexOf(container)
+        if page_index >= 0:
+            # 工具页 / 主界面上的字段: 先切页面
+            if self.Ui.stackedWidget.currentIndex() != page_index:
+                self.Ui.stackedWidget.setCurrentIndex(page_index)
+                self._change_page()
+            QTimer.singleShot(60, lambda: self._reveal_config_field(container, target))
+            return
+
+        tab_widget = self.Ui.tabWidget
+        if self.Ui.stackedWidget.currentIndex() != 4:
+            self.Ui.stackedWidget.setCurrentIndex(4)
+            self._change_page()
+        tab_widget.setCurrentIndex(tab_widget.indexOf(container))
+        # 等标签页完成布局与滚动区高度计算, 否则 ensureWidgetVisible 拿到的还是旧几何
+        QTimer.singleShot(60, lambda: self._reveal_config_field(container, target))
+
+    def _reveal_config_field(self, container, target) -> None:
+        """滚动到目标控件并闪一下边框."""
+        area = container.findChild(QScrollArea)
+        if target is None:
+            if area is not None:
+                area.verticalScrollBar().setValue(0)
+            return
+        if area is not None:
+            area.ensureWidgetVisible(target, 0, 80)
+        self._flash_widget(target)
+
+    def _tab_of_widget(self, widget: QWidget):
+        """向上找控件所属的配置标签页."""
+        parent = widget
+        while parent is not None:
+            if self.Ui.tabWidget.indexOf(parent) >= 0:
+                return parent
+            parent = parent.parentWidget()
+        return None
+
+    def _page_of_widget(self, widget: QWidget):
+        """向上找控件所属的 stackedWidget 页面."""
+        stacked = self.Ui.stackedWidget
+        parent = widget
+        while parent is not None:
+            if stacked.indexOf(parent) >= 0:
+                return parent
+            parent = parent.parentWidget()
+        return None
+
+    def _locate_config_field(self, match):
+        """定位字段所在的容器与控件.
+
+        三级策略, 命中即返回:
+
+        1. `FIELD_WIDGETS` 里的显式绑定 (从 `load_config` 的赋值关系生成), 最可靠;
+        2. 页面名对应的标签页 + `<类型>_<字段名>` 命名约定;
+        3. 该标签页内按字段 title 匹配标签文字.
+
+        Returns:
+            `(容器, 控件)`; 容器可能是配置标签页、工具页或主界面; 找不到时返回 `(None, None)`.
+        """
+        ui = self.Ui
+        binding = FIELD_WIDGETS.get(match.spec.key, "")
+        if binding:
+            for root in (ui.tabWidget, ui.page_tool, ui.page_main):
+                found = root.findChild(QWidget, binding)
+                if found is None:
+                    continue
+                tab = self._tab_of_widget(found)
+                if tab is not None:
+                    return tab, found
+                page = self._page_of_widget(found)
+                if page is not None:
+                    return page, found
+
+        tab = None
+        for i in range(ui.tabWidget.count()):
+            if ui.tabWidget.tabText(i).strip() == match.page:
+                tab = ui.tabWidget.widget(i)
+                break
+        if tab is None:
+            return None, None
+
+        key = match.spec.key
+        if key:
+            for prefix in (
+                "lineEdit_",
+                "checkBox_",
+                "comboBox_",
+                "plainTextEdit_",
+                "spinBox_",
+                "doubleSpinBox_",
+                "horizontalSlider_",
+            ):
+                found = tab.findChild(QWidget, prefix + key)
+                if found is not None:
+                    return tab, found
+        return tab, self._find_label_by_title(tab, match.spec.title)
+
+    @staticmethod
+    def _normalize_label_text(text: str) -> str:
+        return text.replace("：", "").replace(":", "").replace(" ", "").strip()
+
+    def _find_label_by_title(self, tab, title: str):
+        """按标签文字找控件.
+
+        配置页的标签文本大多等于字段的 title, 因此可以不维护映射表; 个别标签带冒号
+        或空格, 归一化后再比。找不到精确匹配时退回包含匹配。
+        """
+        target = self._normalize_label_text(title)
+        if not target:
+            return None
+        labels = [label for label in tab.findChildren(QLabel) if self._normalize_label_text(label.text())]
+        for label in labels:
+            if self._normalize_label_text(label.text()) == target:
+                return label
+        for label in labels:
+            if target in self._normalize_label_text(label.text()):
+                return label
+        return None
+
+    def _flash_widget(self, target: QWidget) -> None:
+        """在控件外围闪一次边框.
+
+        不改控件自身的 stylesheet (会覆盖主题样式), 而是在同层贴一个鼠标穿透的浮层,
+        1.6 秒后自动销毁。
+        """
+        parent = target.parentWidget()
+        if parent is None:
+            return
+        overlay = QWidget(parent)
+        overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        overlay.setStyleSheet("border: 2px solid #4a86e8; border-radius: 6px; background: rgba(74, 134, 232, 36);")
+        overlay.setGeometry(target.geometry().adjusted(-4, -4, 4, 4))
+        overlay.show()
+        overlay.raise_()
+        QTimer.singleShot(1600, overlay.deleteLater)
+
+    # endregion
+
     def resizeEvent(self, a0):
         super().resizeEvent(a0)
         self._schedule_floating_layout()
@@ -691,6 +855,8 @@ class MyMAinWindow(QMainWindow):
         # QShortcut(QKeySequence(self.tr("Esc")), self, self.hide)
         QShortcut(QKeySequence(self.tr("Ctrl+M")), self, self.pushButton_min_clicked2)
         QShortcut(QKeySequence(self.tr("Ctrl+W")), self, self.ready_to_exit)
+        # 配置项搜索: 12 个标签页、150 多个字段, 靠翻页找太慢
+        QShortcut(QKeySequence(self.tr("Ctrl+F")), self, self._open_config_search)
 
         self.Ui.page_main.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.Ui.page_main.customContextMenuRequested.connect(self._menu)
