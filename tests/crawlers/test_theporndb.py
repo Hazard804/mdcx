@@ -23,7 +23,7 @@ class FakeTheporndbSearchClient:
     async def get_json(self, url, **kwargs):
         if url == "https://api.theporndb.net/scenes/hash/fakehash":
             return None, "HTTP 404"
-        if url == "https://api.theporndb.net/scenes?parse=nurumassage%202026-02-23&per_page=100":
+        if url == "https://api.theporndb.net/scenes?parse=nurumassage%202026-02-23&per_page=25":
             return {"data": [_api_data("nurumassage-ellie-nova", "scenes", title="Ellie Nova", date="2026-02-23")]}, ""
         if url == "https://api.theporndb.net/scenes/nurumassage-ellie-nova":
             return {"data": _api_data("nurumassage-ellie-nova", "scenes", title="Ellie Nova", date="2026-02-23")}, ""
@@ -131,7 +131,7 @@ async def test_theporndb_crawler_continues_search_when_hash_misses(monkeypatch: 
     assert res.data.title == "Ellie Nova"
     assert res.debug_info.search_urls == [
         "https://api.theporndb.net/scenes/hash/fakehash",
-        "https://api.theporndb.net/scenes?parse=nurumassage%202026-02-23&per_page=100",
+        "https://api.theporndb.net/scenes?parse=nurumassage%202026-02-23&per_page=25",
     ]
 
 
@@ -189,8 +189,8 @@ async def test_theporndb_crawler_skips_second_keyword_when_first_has_results(mon
     assert res.debug_info.error is not None
     assert not any("ELLIE%20NOVA" in url for url in client.urls)
     assert [url for url in client.urls if "?" in url] == [
-        "https://api.theporndb.net/scenes?parse=nurumassage%202026-02-23&per_page=100",
-        "https://api.theporndb.net/movies?q=nurumassage%202026-02-23&per_page=100",
+        "https://api.theporndb.net/scenes?parse=nurumassage%202026-02-23&per_page=25",
+        "https://api.theporndb.net/movies?q=nurumassage%202026-02-23&per_page=25",
     ]
 
 
@@ -272,3 +272,26 @@ async def test_theporndb_crawler_search_url_has_no_raw_space(monkeypatch: pytest
 
     assert client.urls
     assert all(" " not in url for url in client.urls)
+
+
+@pytest.mark.asyncio
+async def test_theporndb_crawler_page_size_within_api_limit(monkeypatch: pytest.MonkeyPatch):
+    """per_page 超过 25 会被接口判为 422（实测 26 即报错），整个搜索会直接失败。"""
+    monkeypatch.setattr(oshash, "oshash", lambda file_path: "fakehash")
+    old_token = manager.config.theporndb_api_token
+    old_switch_on = list(manager.config.switch_on)
+    manager.config.theporndb_api_token = "token"
+    manager.config.switch_on = [switch for switch in manager.config.switch_on if switch != Switch.THEPORNDB_NO_HASH]
+    client = RecordingTheporndbClient({"data": []})
+    try:
+        crawler = TheporndbCrawler(client=client)
+        await crawler.run(_file_input())
+    finally:
+        manager.config.theporndb_api_token = old_token
+        manager.config.switch_on = old_switch_on
+
+    search_urls = [url for url in client.urls if "?" in url]
+    assert search_urls
+    for url in search_urls:
+        per_page = int(url.rsplit("per_page=", 1)[1].split("&", 1)[0])
+        assert per_page <= 25

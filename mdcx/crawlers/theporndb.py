@@ -299,7 +299,8 @@ class TheporndbCrawler(BaseCrawler):
                 query = "parse" if kind == "scenes" else "q"
                 # 关键词含空格（系列名 + 日期），必须编码后再拼接，
                 # 否则会被 URL 校验当作异常字符串，刷出大量无意义的清理日志
-                params = urlencode({query: search_keyword, "per_page": 100}, quote_via=quote)
+                # per_page 上限为 25：接口对超过 25 的取值直接返回 422，整个搜索会失败
+                params = urlencode({query: search_keyword, "per_page": 25}, quote_via=quote)
                 last_search_url = f"{self.base_url}/{kind}?{params}"
                 ctx.debug(f"请求地址: {last_search_url}")
                 ctx.debug_info.search_urls = [*(ctx.debug_info.search_urls or []), last_search_url]
