@@ -3,6 +3,7 @@ import os.path
 import re
 from difflib import SequenceMatcher
 from typing import Literal, override
+from urllib.parse import quote, urlencode
 
 import oshash
 
@@ -17,6 +18,18 @@ TheporndbKind = Literal["scenes", "movies"]
 
 def similarity(a, b):
     return SequenceMatcher(None, a, b).ratio()
+
+
+def is_rate_limited(error) -> bool:
+    """
+    判断错误是否属于站点限流。
+
+    ThePornDB 的限流由 Cloudflare 计数窗口触发（HTTP 429）；等待窗口恢复超时后，
+    `web_async` 返回的是「站点限流冷却中，跳过本次请求」，同样属于限流，
+    继续尝试下一个类型只会消耗同一份配额。
+    """
+    text = str(error or "")
+    return "429" in text or "限流" in text
 
 
 def get_year(release):
@@ -240,6 +253,11 @@ class TheporndbCrawler(BaseCrawler):
             except Exception as e:
                 errors.append(f"{kind}: {e}")
                 ctx.debug(f"{kind} 获取失败，尝试下一类型: {e}")
+                # 两个类型打的是同一主机、同一份配额，命中限流时换类型只会在
+                # 同一个限流窗口内再消耗一轮请求，直接终止并让上层记录失败
+                if is_rate_limited(e):
+                    ctx.debug("命中站点限流，跳过剩余类型")
+                    break
         raise CralwerException("；".join(errors))
 
     async def _scrape_kind(self, ctx: Context, kind: TheporndbKind) -> CrawlerData:
@@ -261,6 +279,9 @@ class TheporndbCrawler(BaseCrawler):
                     if hash_search is None:
                         if "HTTP 401" in str(error):
                             raise CralwerException(f"请检查 API Token 是否正确: {manager.config.theporndb_api_token}")
+                        if is_rate_limited(error):
+                            # 限流时继续文件名搜索只会消耗同一份配额，直接交给上层判定失败
+                            raise CralwerException(f"请求错误: {error}")
                         ctx.debug(f"Hash 请求失败，继续文件名搜索: {error}")
                         hash_search = {}
                     hash_data = hash_search.get("data")
@@ -273,9 +294,13 @@ class TheporndbCrawler(BaseCrawler):
 
             search_keyword_list, series_ex, date = get_search_keyword(file_path)
             last_search_url = ""
-            for search_keyword in search_keyword_list:
+            matched_url = ""
+            for index, search_keyword in enumerate(search_keyword_list):
                 query = "parse" if kind == "scenes" else "q"
-                last_search_url = f"{self.base_url}/{kind}?{query}={search_keyword}&per_page=100"
+                # 关键词含空格（系列名 + 日期），必须编码后再拼接，
+                # 否则会被 URL 校验当作异常字符串，刷出大量无意义的清理日志
+                params = urlencode({query: search_keyword, "per_page": 100}, quote_via=quote)
+                last_search_url = f"{self.base_url}/{kind}?{params}"
                 ctx.debug(f"请求地址: {last_search_url}")
                 ctx.debug_info.search_urls = [*(ctx.debug_info.search_urls or []), last_search_url]
                 res_search, error = await self.async_client.get_json(last_search_url, headers=headers)
@@ -284,11 +309,16 @@ class TheporndbCrawler(BaseCrawler):
                         raise CralwerException(f"请检查 API Token 是否正确: {manager.config.theporndb_api_token}")
                     raise CralwerException(f"请求错误: {error}")
 
-                real_url = get_real_url(res_search, file_path, series_ex, date, kind)
-                if real_url:
+                matched_url = get_real_url(res_search, file_path, series_ex, date, kind)
+                if matched_url:
                     break
-            else:
+                # 首个关键词已有结果但没有匹配项，说明站点确实没有对应内容；
+                # 第二个关键词更宽泛，继续搜只会多消耗一次配额（站点有请求数配额）
+                if index == 0 and isinstance(res_search, dict) and res_search.get("data"):
+                    break
+            if not matched_url:
                 raise CralwerException(f"未找到匹配的内容: {last_search_url}")
+            real_url = matched_url
 
         ctx.debug(f"番号地址: {real_url}")
         ctx.debug_info.detail_urls = [*(ctx.debug_info.detail_urls or []), real_url]

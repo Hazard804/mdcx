@@ -8,6 +8,8 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -43,6 +45,10 @@ class AsyncWebLimiters:
     HOST_RATE_OVERRIDES: dict[str, float] = {
         "www.dmm.co.jp": 3.0,
         "www.dmm.com": 3.0,
+        # ThePornDB 的限流由 Cloudflare 计数窗口触发（实测约 20 次/10 秒，Error 1015），
+        # 换算下来约 120 次/分钟，与接口自身配额同一量级；默认 8 req/s（480 次/分钟）
+        # 在并发刮削时几秒内就能打穿窗口，这里压到 1.5 req/s（90 次/分钟）留出余量。
+        "api.theporndb.net": 1.5,
     }
 
     def __init__(self):
@@ -74,9 +80,24 @@ _DMM_MAX_REDIRECTS = 4
 _DMM_COOKIE_DOMAIN = ".dmm.co.jp"
 
 # 主机名 -> 保护参数。只有列出的主机才会启用并发闸门与全局冷却。
-_HOST_THROTTLE_PROFILES: dict[str, dict[str, float]] = {
+# throttle_retries 控制命中 429 后还能再尝试几次（默认 1，即共 2 次请求）。
+_HOST_THROTTLE_PROFILES: dict[str, dict[str, float | int | bool]] = {
     "www.dmm.co.jp": {"max_concurrency": 3, "cooldown_base": 20.0, "cooldown_max": 90.0, "max_wait": 25.0},
     "www.dmm.com": {"max_concurrency": 3, "cooldown_base": 20.0, "cooldown_max": 90.0, "max_wait": 25.0},
+    # ThePornDB 的 429 来自 Cloudflare 的 IP 计数窗口，常规指数退避（2~11s）会落在
+    # 同一个窗口里反复撞限流，并发请求各自退避再同时重试还会形成二次冲击。
+    # 这里让同主机共享冷却，并给 2 次重试机会。max_wait 必须大于 cooldown_max，
+    # 否则冷却期间的任务会在 acquire 阶段被判超时直接放弃。
+    "api.theporndb.net": {
+        "max_concurrency": 3,
+        "cooldown_base": 30.0,
+        "cooldown_max": 120.0,
+        "max_wait": 125.0,
+        "throttle_retries": 2,
+        # 限流由 Cloudflare 的 IP 计数窗口触发（Error 1015），重建连接池与更换
+        # 浏览器指纹都不会重置该计数，只会额外付出握手成本并放大请求量
+        "reset_on_ratelimit": False,
+    },
 }
 
 
@@ -89,11 +110,26 @@ class _HostThrottle:
     任一请求命中 429 后，同主机后续请求统一排队等待，而不是各自空转重试。
     """
 
-    def __init__(self, *, max_concurrency: float, cooldown_base: float, cooldown_max: float, max_wait: float):
+    def __init__(
+        self,
+        *,
+        max_concurrency: float,
+        cooldown_base: float,
+        cooldown_max: float,
+        max_wait: float,
+        throttle_retries: int = 1,
+        reset_on_ratelimit: bool = True,
+    ):
         self._slots = asyncio.Semaphore(max(int(max_concurrency), 1))
         self.cooldown_base = max(float(cooldown_base), 0.0)
         self.cooldown_max = max(float(cooldown_max), self.cooldown_base)
         self.max_wait = max(float(max_wait), 0.0)
+        # 命中 429 后的额外重试次数。配额型站点冷却结束后配额已恢复，值得多试；
+        # 长期封禁的站点则保持默认 1 次，避免把任务拖在等待上。
+        self.throttle_retries = max(int(throttle_retries), 0)
+        # 429 后是否重建连接池并更换浏览器指纹。对按 IP 计数的限流（如 Cloudflare 1015）
+        # 无效，保持 True 只适用于连接层被判定为异常的场景。
+        self.reset_on_ratelimit = bool(reset_on_ratelimit)
         self._lock = asyncio.Lock()
         self._cooldown_until = 0.0
         self._penalty_level = 0
@@ -120,14 +156,25 @@ class _HostThrottle:
     def release(self) -> None:
         self._slots.release()
 
-    async def register_throttled(self) -> float:
-        """记录一次 429，返回本次生效的冷却时长；同一波限流只延长冷却，不重复升级。"""
+    async def register_throttled(self, retry_after: float | None = None) -> float:
+        """
+        记录一次 429，返回本次生效的冷却时长。
+
+        同一波限流只延长冷却、不重复升级惩罚等级；`retry_after` 来自站点返回的
+        Retry-After 头，命中时以站点给出的等待时间为准，比本地估算的固定退避更准确。
+        """
         async with self._lock:
             now = time.monotonic()
+            wait = max(float(retry_after), 0.0) if retry_after else 0.0
             if now < self._cooldown_until:
+                if wait > 0:
+                    self._cooldown_until = max(self._cooldown_until, now + wait)
                 return self._cooldown_until - now
             self._penalty_level = min(self._penalty_level + 1, 5)
             cooldown = min(self.cooldown_max, self.cooldown_base * (2 ** (self._penalty_level - 1)))
+            if wait > 0:
+                # 站点明确给出的等待时间不受 cooldown_max 约束，否则会提前放行再次撞限流
+                cooldown = max(cooldown, wait)
             self._cooldown_until = now + cooldown
             return cooldown
 
@@ -899,6 +946,35 @@ class AsyncWebClient:
             504,  # Gateway Timeout
         )
 
+    @staticmethod
+    def _parse_retry_after(resp: Response) -> float | None:
+        """
+        解析 429 响应的 Retry-After 头，返回需要等待的秒数。
+
+        RFC 9110 允许两种写法：秒数（`120`）与 HTTP-date（`Fri, 04 Dec 2026 10:00:00 GMT`）。
+        解析失败或未提供时返回 None，调用方回退到本地计算的冷却时长。
+        """
+        try:
+            headers = {str(k).lower(): str(v) for k, v in resp.headers.items()}
+        except Exception:
+            return None
+        text = str(headers.get("retry-after") or "").strip()
+        if not text:
+            return None
+        try:
+            return max(float(text), 0.0)
+        except ValueError:
+            pass
+        try:
+            target = parsedate_to_datetime(text)
+        except (TypeError, ValueError):
+            return None
+        if target is None:
+            return None
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=UTC)
+        return max((target - datetime.now(UTC)).total_seconds(), 0.0)
+
     def _extract_http_status_from_bypass_error(self, error: str, *, prefix: str) -> int | None:
         if not error:
             return None
@@ -1541,15 +1617,26 @@ class AsyncWebClient:
                         error_msg = f"HTTP {resp.status_code}"
                         retry = self._is_retryable_status_code(resp.status_code)
                         if resp.status_code == 429 and throttle is not None:
-                            # 同主机并发请求共享冷却，避免各自退避后再次同时冲击
-                            cooldown = await throttle.register_throttled()
-                            # 429 的惩罚窗口远长于常规退避，最多再尝试一次；
-                            # 后续等待交给主机级冷却，不再叠加常规退避
-                            retry = attempt < min(retry_count, 2) - 1
+                            # 同主机并发请求共享冷却，避免各自退避后再次同时冲击；
+                            # 站点给出 Retry-After 时以其为准，比固定退避更接近配额恢复时间
+                            retry_after = self._parse_retry_after(resp)
+                            cooldown = await throttle.register_throttled(retry_after)
+                            # 429 的惩罚窗口远长于常规退避，重试次数按站点类型配置；
+                            # 配额型站点冷却结束后配额已恢复，值得多试，长期封禁的站点保持 1 次
+                            retry = attempt < min(retry_count, throttle.throttle_retries + 1) - 1
                             should_sleep_before_retry = False
-                            self._log(f"🟡 {host} 命中限流，全局冷却 {cooldown:.0f}s ({attempt + 1}/{retry_count})")
+                            hint = f"，Retry-After {retry_after:.0f}s" if retry_after else ""
+                            self._log(
+                                f"🟡 {host} 命中限流，全局冷却 {cooldown:.0f}s{hint} ({attempt + 1}/{retry_count})"
+                            )
+                        # 按 IP 计数的限流（如 ThePornDB 的 Cloudflare 1015）不受连接池与
+                        # 浏览器指纹影响，重建连接只会额外付出握手成本，这里跳过
                         if retry and attempt < retry_count - 1:
-                            await self._record_retryable_response_failure(error_msg, pool_key=pool_key)
+                            skip_pool_reset = (
+                                resp.status_code == 429 and throttle is not None and not throttle.reset_on_ratelimit
+                            )
+                            if not skip_pool_reset:
+                                await self._record_retryable_response_failure(error_msg, pool_key=pool_key)
                     else:
                         self._log(f"✅ {method} {url} 成功")
                         if host:
