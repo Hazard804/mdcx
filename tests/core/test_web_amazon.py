@@ -2658,3 +2658,67 @@ async def test_get_big_pic_by_amazon_rejects_multi_actor_compilation_without_num
     pic_url = await get_big_pic_by_amazon(result, title, ["新妻ゆうか"], series, title, series)
 
     assert pic_url == ""
+
+
+@pytest.mark.asyncio
+async def test_get_big_pic_by_amazon_verifies_high_confidence_title_without_actor_or_number(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    title = "働く新卒社会人と性交。VOL.006"
+    pic_url = "https://m.media-amazon.com/images/I/91cf3mhlU7L.jpg"
+    html_search = """
+    <html>
+      <body>
+        <div data-component-type="s-search-result" data-asin="B07DKJDFJ4">
+          <a class="a-text-bold">DVD</a>
+          <h2><a href="/dp/B07DKJDFJ4"><span>働く新卒社会人と性交。VOL.006 / BAZOOKA(バズーカ) [DVD]</span></a></h2>
+          <img class="s-image" src="https://m.media-amazon.com/images/I/91cf3mhlU7L._AC_UL320_.jpg" />
+        </div>
+      </body>
+    </html>
+    """
+    html_detail = """
+    <html>
+      <body>
+        <span id="productTitle">働く新卒社会人と性交。VOL.006 / BAZOOKA(バズーカ) [DVD]</span>
+        <div id="bylineInfo_feature_div"><a>TODO</a></div>
+      </body>
+    </html>
+    """
+    verified_urls: list[str] = []
+
+    async def fake_try_get_amazon_barcodes_from_covers(_result: CrawlersResult, *_args, **_kwargs):
+        return []
+
+    async def fake_get_amazon_data(req_url: str):
+        if "/dp/B07DKJDFJ4" in req_url:
+            return True, html_detail
+        return True, html_search
+
+    async def fake_get_imgsize(_url: str):
+        return 800, 1200
+
+    async def fake_verify(url: str, is_hard: bool):
+        assert is_hard is False
+        verified_urls.append(url)
+        return True
+
+    monkeypatch.setattr(
+        "mdcx.core.amazon.try_get_amazon_barcodes_from_covers", fake_try_get_amazon_barcodes_from_covers
+    )
+    monkeypatch.setattr("mdcx.core.amazon.get_amazon_data", fake_get_amazon_data)
+    monkeypatch.setattr("mdcx.core.amazon.get_imgsize", fake_get_imgsize)
+
+    result = CrawlersResult.empty()
+    result.number = "BAZX-144"
+
+    matched_url = await get_big_pic_by_amazon(
+        result,
+        title,
+        ["二階堂ゆり", "海空花", "ななせ麻衣", "河原かえで"],
+        originaltitle_amazon_raw=title,
+        verify=fake_verify,
+    )
+
+    assert matched_url == pic_url
+    assert verified_urls == [pic_url]

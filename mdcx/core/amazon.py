@@ -34,7 +34,7 @@ def is_amazon_hard_match(result: CrawlersResult) -> bool:
 
 # 多演员作品在 Amazon 上普遍没有演员证据（标题只写作品名、详情页 byline 多为品牌/系列），
 # 这类候选只允许靠「标题几乎完全一致」放行，再由图片校验做最终确认。
-MULTI_ACTOR_ABSENCE_TITLE_CONFIDENCE = 0.95
+MULTI_ACTOR_ABSENCE_TITLE_CONFIDENCE = 0.90
 
 
 def _normalize_amazon_barcode(barcode: str) -> str:
