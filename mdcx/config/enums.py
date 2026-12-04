@@ -473,8 +473,6 @@ class Switch(Enum):
             "Hide Close",
             "Hide Mini",
             "Hide None",
-            # 已废弃, 仅为与枚举成员保持一一对应, 避免 names() 与成员数不一致导致标签错位
-            "IPv4 Only",
         ]
 
 

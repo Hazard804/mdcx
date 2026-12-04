@@ -1,6 +1,4 @@
-import ctypes
 import html
-import json
 import os
 import re
 import shutil
@@ -8,7 +6,6 @@ import threading
 import time
 import traceback
 import webbrowser
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -18,7 +15,6 @@ from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QFileDialog,
-    QGroupBox,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -28,11 +24,9 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QScrollArea,
     QSizePolicy,
     QSystemTrayIcon,
     QTreeWidgetItem,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -51,9 +45,7 @@ from mdcx.base.web_sync import get_text_sync
 from mdcx.config.enums import NfoInclude, Switch, Website
 from mdcx.config.extend import deal_url, get_movie_path_setting, parse_media_paths
 from mdcx.config.manager import manager
-from mdcx.config.pages import FIELD_WIDGETS
 from mdcx.config.resources import resources
-from mdcx.config.schema import get_field_spec
 from mdcx.consts import GITHUB_ISSUES_URL, GITHUB_RELEASES_URL, IS_WINDOWS, LOCAL_VERSION
 from mdcx.core.naming import NameRenderOptions, NamingTarget, render_name
 from mdcx.core.network_check import run_network_check
@@ -87,15 +79,6 @@ from mdcx.utils.file import (
     resolve_link_source_sync,
     resolve_success_record_source_sync,
 )
-from mdcx.views.config_form import (
-    FormRow,
-    append_action_row,
-    make_label,
-    normalize_compact_rows,
-    relayout_group_box,
-    relayout_scroll_content,
-    relayout_settings_tabs,
-)
 from mdcx.views.MDCx import Ui_MDCx
 from mdcx.web_async import AsyncWebClient
 
@@ -109,9 +92,6 @@ from .style import apply_application_palette, build_menu_style, set_dark_style, 
 
 if TYPE_CHECKING:
     from PyQt6.QtGui import QMouseEvent
-
-if IS_WINDOWS:  # wintypes 是 Windows 专有模块, 非 Windows 平台不需要也无法导入
-    import ctypes.wintypes  # noqa: F401
 
 
 LINK_DIR_INVALID_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
@@ -319,52 +299,220 @@ class MyMAinWindow(QMainWindow):
         )
 
     # region Init
-
-    def _append_cookie_row(self, key: str, *, row: int, title: str, placeholder: str) -> FormRow:
-        """按配置字段生成「标签 + cookie 多行框 + 检查cookie 按钮」.
-
-        控件名沿用原有命名并挂到 `self.Ui` 上, 保证 load_config / save_config 与信号连接
-        里的 `self.Ui.<name>` 引用不受影响.
-        """
-        spec = replace(get_field_spec(key), title=title, placeholder=placeholder)
-        form_row = append_action_row(self.Ui.gridLayout_10, row, spec, action_text="检查cookie")
-        widgets = {
-            f"label_{key}_cookie": form_row.label,
-            f"plainTextEdit_cookie_{key}": form_row.widget,
-            f"pushButton_check_{key}_cookie": form_row.button,
-            f"label_{key}_cookie_result": form_row.status,
-        }
-        for name, widget in widgets.items():
-            widget.setObjectName(name)
-            setattr(self.Ui, name, widget)
-        return form_row
-
     def _setup_fc2ppvdb_cookie_ui(self):
-        """在 cookie 分组末尾追加 fc2ppvdb cookie 输入框."""
-        self._append_cookie_row(
-            "fc2ppvdb",
-            row=4,
-            title="fc2ppvdb：\n（登录状态）",
-            placeholder="FC2 独立刮削请填写 fc2ppvdb cookie",
+        # 扩展 cookie 设置区域，并把下面分组整体下移，避免重叠
+        delta_y = 140
+        group_geo = self.Ui.groupBox_10.geometry()
+        old_group_bottom = group_geo.y() + group_geo.height()
+        self.Ui.groupBox_10.setGeometry(group_geo.x(), group_geo.y(), group_geo.width(), group_geo.height() + delta_y)
+        content_geo = self.Ui.scrollAreaWidgetContents_wangluo.geometry()
+        self.Ui.scrollAreaWidgetContents_wangluo.setGeometry(
+            content_geo.x(),
+            content_geo.y(),
+            content_geo.width(),
+            content_geo.height() + delta_y,
         )
+        for child in self.Ui.scrollAreaWidgetContents_wangluo.children():
+            if not isinstance(child, QWidget) or child is self.Ui.groupBox_10:
+                continue
+            child_geo = child.geometry()
+            if child_geo.y() >= old_group_bottom:
+                child.setGeometry(
+                    child_geo.x(),
+                    child_geo.y() + delta_y,
+                    child_geo.width(),
+                    child_geo.height(),
+                )
+        grid_geo = self.Ui.gridLayoutWidget_10.geometry()
+        self.Ui.gridLayoutWidget_10.setGeometry(grid_geo.x(), grid_geo.y(), grid_geo.width(), 400)
+        self.Ui.label_75.setGeometry(60, 450, 611, 141)
+        self.Ui.label_get_cookie_url.setGeometry(130, 600, 430, 21)
+        self.Ui.label_7.setGeometry(60, 600, 71, 21)
+
+        self.Ui.label_fc2ppvdb_cookie = QLabel(self.Ui.gridLayoutWidget_10)
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        sizePolicy.setHorizontalStretch(0)
+        sizePolicy.setVerticalStretch(0)
+        sizePolicy.setHeightForWidth(self.Ui.label_fc2ppvdb_cookie.sizePolicy().hasHeightForWidth())
+        self.Ui.label_fc2ppvdb_cookie.setSizePolicy(sizePolicy)
+        self.Ui.label_fc2ppvdb_cookie.setMinimumSize(130, 30)
+        self.Ui.label_fc2ppvdb_cookie.setMaximumSize(130, 16777215)
+        self.Ui.label_fc2ppvdb_cookie.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.Ui.label_fc2ppvdb_cookie.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTrailing | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.Ui.label_fc2ppvdb_cookie.setText("fc2ppvdb：\n（登录状态）")
+        self.Ui.label_fc2ppvdb_cookie.setObjectName("label_fc2ppvdb_cookie")
+        self.Ui.gridLayout_10.addWidget(self.Ui.label_fc2ppvdb_cookie, 4, 0, 1, 1)
+
+        self.Ui.plainTextEdit_cookie_fc2ppvdb = QPlainTextEdit(self.Ui.gridLayoutWidget_10)
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        sizePolicy.setHorizontalStretch(0)
+        sizePolicy.setVerticalStretch(0)
+        sizePolicy.setHeightForWidth(self.Ui.plainTextEdit_cookie_fc2ppvdb.sizePolicy().hasHeightForWidth())
+        self.Ui.plainTextEdit_cookie_fc2ppvdb.setSizePolicy(sizePolicy)
+        self.Ui.plainTextEdit_cookie_fc2ppvdb.setMinimumSize(400, 80)
+        self.Ui.plainTextEdit_cookie_fc2ppvdb.setStyleSheet(
+            " border: 1px solid rgba(0,0,0, 50);\n"
+            "                                border-radius: 1px;\n"
+            '                                font: "Courier";'
+        )
+        self.Ui.plainTextEdit_cookie_fc2ppvdb.setPlaceholderText("FC2 独立刮削请填写 fc2ppvdb cookie")
+        self.Ui.plainTextEdit_cookie_fc2ppvdb.setObjectName("plainTextEdit_cookie_fc2ppvdb")
+        self.Ui.gridLayout_10.addWidget(self.Ui.plainTextEdit_cookie_fc2ppvdb, 4, 1, 1, 1)
+
+        self.Ui.horizontalLayout_fc2ppvdb_cookie = QHBoxLayout()
+        self.Ui.horizontalLayout_fc2ppvdb_cookie.setObjectName("horizontalLayout_fc2ppvdb_cookie")
+        self.Ui.pushButton_check_fc2ppvdb_cookie = QPushButton(self.Ui.gridLayoutWidget_10)
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        sizePolicy.setHorizontalStretch(0)
+        sizePolicy.setVerticalStretch(0)
+        sizePolicy.setHeightForWidth(self.Ui.pushButton_check_fc2ppvdb_cookie.sizePolicy().hasHeightForWidth())
+        self.Ui.pushButton_check_fc2ppvdb_cookie.setSizePolicy(sizePolicy)
+        self.Ui.pushButton_check_fc2ppvdb_cookie.setText("检查cookie")
+        self.Ui.pushButton_check_fc2ppvdb_cookie.setObjectName("pushButton_check_fc2ppvdb_cookie")
+        self.Ui.horizontalLayout_fc2ppvdb_cookie.addWidget(self.Ui.pushButton_check_fc2ppvdb_cookie)
+
+        self.Ui.label_fc2ppvdb_cookie_result = QLabel(self.Ui.gridLayoutWidget_10)
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        sizePolicy.setHorizontalStretch(0)
+        sizePolicy.setVerticalStretch(0)
+        sizePolicy.setHeightForWidth(self.Ui.label_fc2ppvdb_cookie_result.sizePolicy().hasHeightForWidth())
+        self.Ui.label_fc2ppvdb_cookie_result.setSizePolicy(sizePolicy)
+        self.Ui.label_fc2ppvdb_cookie_result.setMinimumSize(0, 0)
+        self.Ui.label_fc2ppvdb_cookie_result.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.Ui.label_fc2ppvdb_cookie_result.setText("")
+        self.Ui.label_fc2ppvdb_cookie_result.setAlignment(
+            Qt.AlignmentFlag.AlignLeading | Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.Ui.label_fc2ppvdb_cookie_result.setObjectName("label_fc2ppvdb_cookie_result")
+        self.Ui.horizontalLayout_fc2ppvdb_cookie.addWidget(self.Ui.label_fc2ppvdb_cookie_result)
+        self.Ui.gridLayout_10.addLayout(self.Ui.horizontalLayout_fc2ppvdb_cookie, 5, 1, 1, 1)
 
     def _setup_avfan_cookie_ui(self):
         """在 cookie 分组末尾追加 avfan cookie 输入框.
 
         avfan 的搜索接口已要求登录, 未配置 cookie 时搜索会被 302 到登录页, 只能拿到空结果.
         """
-        self._append_cookie_row(
-            "avfan",
-            row=6,
-            title="avfan：\n（登录状态）",
-            placeholder="avfan 搜索需要登录，请填写登录后的 cookie",
+        delta_y = 140
+        group_geo = self.Ui.groupBox_10.geometry()
+        old_group_bottom = group_geo.y() + group_geo.height()
+        self.Ui.groupBox_10.setGeometry(group_geo.x(), group_geo.y(), group_geo.width(), group_geo.height() + delta_y)
+        content_geo = self.Ui.scrollAreaWidgetContents_wangluo.geometry()
+        self.Ui.scrollAreaWidgetContents_wangluo.setGeometry(
+            content_geo.x(),
+            content_geo.y(),
+            content_geo.width(),
+            content_geo.height() + delta_y,
         )
+        # 与 fc2ppvdb 同样的处理: 把 cookie 分组下方的控件整体下移, 避免遮挡
+        for child in self.Ui.scrollAreaWidgetContents_wangluo.children():
+            if not isinstance(child, QWidget) or child is self.Ui.groupBox_10:
+                continue
+            child_geo = child.geometry()
+            if child_geo.y() >= old_group_bottom:
+                child.setGeometry(
+                    child_geo.x(),
+                    child_geo.y() + delta_y,
+                    child_geo.width(),
+                    child_geo.height(),
+                )
+        grid_geo = self.Ui.gridLayoutWidget_10.geometry()
+        self.Ui.gridLayoutWidget_10.setGeometry(grid_geo.x(), grid_geo.y(), grid_geo.width(), 540)
+        self.Ui.label_75.setGeometry(60, 590, 611, 141)
+        self.Ui.label_get_cookie_url.setGeometry(130, 740, 430, 21)
+        self.Ui.label_7.setGeometry(60, 740, 71, 21)
+
+        self.Ui.label_avfan_cookie = QLabel(self.Ui.gridLayoutWidget_10)
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        sizePolicy.setHorizontalStretch(0)
+        sizePolicy.setVerticalStretch(0)
+        sizePolicy.setHeightForWidth(self.Ui.label_avfan_cookie.sizePolicy().hasHeightForWidth())
+        self.Ui.label_avfan_cookie.setSizePolicy(sizePolicy)
+        self.Ui.label_avfan_cookie.setMinimumSize(130, 30)
+        self.Ui.label_avfan_cookie.setMaximumSize(130, 16777215)
+        self.Ui.label_avfan_cookie.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.Ui.label_avfan_cookie.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTrailing | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.Ui.label_avfan_cookie.setText("avfan：\n（登录状态）")
+        self.Ui.label_avfan_cookie.setObjectName("label_avfan_cookie")
+        self.Ui.gridLayout_10.addWidget(self.Ui.label_avfan_cookie, 6, 0, 1, 1)
+
+        self.Ui.plainTextEdit_cookie_avfan = QPlainTextEdit(self.Ui.gridLayoutWidget_10)
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        sizePolicy.setHorizontalStretch(0)
+        sizePolicy.setVerticalStretch(0)
+        sizePolicy.setHeightForWidth(self.Ui.plainTextEdit_cookie_avfan.sizePolicy().hasHeightForWidth())
+        self.Ui.plainTextEdit_cookie_avfan.setSizePolicy(sizePolicy)
+        self.Ui.plainTextEdit_cookie_avfan.setMinimumSize(400, 80)
+        self.Ui.plainTextEdit_cookie_avfan.setStyleSheet(
+            " border: 1px solid rgba(0,0,0, 50);\n"
+            "                                border-radius: 1px;\n"
+            '                                font: "Courier";'
+        )
+        self.Ui.plainTextEdit_cookie_avfan.setPlaceholderText("avfan 搜索需要登录，请填写登录后的 cookie")
+        self.Ui.plainTextEdit_cookie_avfan.setObjectName("plainTextEdit_cookie_avfan")
+        self.Ui.gridLayout_10.addWidget(self.Ui.plainTextEdit_cookie_avfan, 6, 1, 1, 1)
+
+        self.Ui.horizontalLayout_avfan_cookie = QHBoxLayout()
+        self.Ui.horizontalLayout_avfan_cookie.setObjectName("horizontalLayout_avfan_cookie")
+        self.Ui.pushButton_check_avfan_cookie = QPushButton(self.Ui.gridLayoutWidget_10)
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        sizePolicy.setHorizontalStretch(0)
+        sizePolicy.setVerticalStretch(0)
+        sizePolicy.setHeightForWidth(self.Ui.pushButton_check_avfan_cookie.sizePolicy().hasHeightForWidth())
+        self.Ui.pushButton_check_avfan_cookie.setSizePolicy(sizePolicy)
+        self.Ui.pushButton_check_avfan_cookie.setText("检查cookie")
+        self.Ui.pushButton_check_avfan_cookie.setObjectName("pushButton_check_avfan_cookie")
+        self.Ui.horizontalLayout_avfan_cookie.addWidget(self.Ui.pushButton_check_avfan_cookie)
+
+        self.Ui.label_avfan_cookie_result = QLabel(self.Ui.gridLayoutWidget_10)
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        sizePolicy.setHorizontalStretch(0)
+        sizePolicy.setVerticalStretch(0)
+        sizePolicy.setHeightForWidth(self.Ui.label_avfan_cookie_result.sizePolicy().hasHeightForWidth())
+        self.Ui.label_avfan_cookie_result.setSizePolicy(sizePolicy)
+        self.Ui.label_avfan_cookie_result.setMinimumSize(0, 0)
+        self.Ui.label_avfan_cookie_result.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.Ui.label_avfan_cookie_result.setText("")
+        self.Ui.label_avfan_cookie_result.setAlignment(
+            Qt.AlignmentFlag.AlignLeading | Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.Ui.label_avfan_cookie_result.setObjectName("label_avfan_cookie_result")
+        self.Ui.horizontalLayout_avfan_cookie.addWidget(self.Ui.label_avfan_cookie_result)
+        self.Ui.gridLayout_10.addLayout(self.Ui.horizontalLayout_avfan_cookie, 7, 1, 1, 1)
 
     def _setup_baidu_translate_ui(self):
-        """在翻译页补上百度翻译的开关与凭据输入框.
+        delta_y = 70
 
-        追加的行由 `gridLayout_32` 管理, 分组高度随后由布局自适应, 不再手工挪位.
-        """
+        trans_geo = self.Ui.groupBox_trans.geometry()
+        self.Ui.groupBox_trans.setGeometry(
+            trans_geo.x(), trans_geo.y(), trans_geo.width(), trans_geo.height() + delta_y
+        )
+
+        layout_geo = self.Ui.layoutWidget_2.geometry()
+        self.Ui.layoutWidget_2.setGeometry(
+            layout_geo.x(), layout_geo.y(), layout_geo.width(), layout_geo.height() + delta_y
+        )
+
+        content_geo = self.Ui.scrollAreaWidgetContents_fanyi.geometry()
+        self.Ui.scrollAreaWidgetContents_fanyi.setGeometry(
+            content_geo.x(), content_geo.y(), content_geo.width(), content_geo.height() + delta_y
+        )
+
+        for child in self.Ui.scrollAreaWidgetContents_fanyi.children():
+            if not isinstance(child, QWidget) or child is self.Ui.groupBox_trans:
+                continue
+            child_geo = child.geometry()
+            if child_geo.y() > trans_geo.y():
+                child.setGeometry(
+                    child_geo.x(),
+                    child_geo.y() + delta_y,
+                    child_geo.width(),
+                    child_geo.height(),
+                )
+
         self.Ui.label_60.setText("填写 DeepL API / DeepLX URL / 百度 API 凭据后，才会生效；未填写时会自动跳过。")
         self.Ui.label_601.setText("填写 DeepL API / DeepLX URL / 百度 API 凭据后，才会生效；未填写时会自动跳过。")
 
@@ -374,429 +522,35 @@ class MyMAinWindow(QMainWindow):
         self.Ui.checkBox_baidu.setText("百度")
         self.Ui.horizontalLayout_20.addWidget(self.Ui.checkBox_baidu)
 
-        # 标签沿用既有 label_80 的宽度与对齐, 避免把栅格第 0 列撑宽;
-        # 输入框必须沿用 lineEdit_deepl_key 的尺寸策略与样式, 否则翻译页的列宽比例会变.
-        self.Ui.label_baidu_appid = make_label(
-            replace(get_field_spec("translate_config.baidu_appid"), title="百度 APP ID："),
-            self.Ui.layoutWidget_2,
-            align_to=self.Ui.label_80,
-        )
+        self.Ui.label_baidu_appid = QLabel(self.Ui.layoutWidget_2)
+        self.Ui.label_baidu_appid.setMinimumSize(self.Ui.label_80.minimumSize())
+        self.Ui.label_baidu_appid.setLayoutDirection(self.Ui.label_80.layoutDirection())
+        self.Ui.label_baidu_appid.setFrameShape(self.Ui.label_80.frameShape())
+        self.Ui.label_baidu_appid.setAlignment(self.Ui.label_80.alignment())
         self.Ui.label_baidu_appid.setObjectName("label_baidu_appid")
+        self.Ui.label_baidu_appid.setText("百度 APP ID：")
         self.Ui.gridLayout_32.addWidget(self.Ui.label_baidu_appid, 5, 0, 1, 1)
 
-        self.Ui.lineEdit_baidu_appid = self._clone_translate_line_edit()
+        self.Ui.lineEdit_baidu_appid = QLineEdit(self.Ui.layoutWidget_2)
+        self.Ui.lineEdit_baidu_appid.setMinimumSize(self.Ui.lineEdit_deepl_key.minimumSize())
+        self.Ui.lineEdit_baidu_appid.setStyleSheet(self.Ui.lineEdit_deepl_key.styleSheet())
         self.Ui.lineEdit_baidu_appid.setObjectName("lineEdit_baidu_appid")
         self.Ui.gridLayout_32.addWidget(self.Ui.lineEdit_baidu_appid, 5, 1, 1, 1)
 
-        self.Ui.label_baidu_key = make_label(
-            replace(get_field_spec("translate_config.baidu_key"), title="百度密钥："),
-            self.Ui.layoutWidget_2,
-            align_to=self.Ui.label_80,
-        )
+        self.Ui.label_baidu_key = QLabel(self.Ui.layoutWidget_2)
+        self.Ui.label_baidu_key.setMinimumSize(self.Ui.label_80.minimumSize())
+        self.Ui.label_baidu_key.setLayoutDirection(self.Ui.label_80.layoutDirection())
+        self.Ui.label_baidu_key.setFrameShape(self.Ui.label_80.frameShape())
+        self.Ui.label_baidu_key.setAlignment(self.Ui.label_80.alignment())
         self.Ui.label_baidu_key.setObjectName("label_baidu_key")
+        self.Ui.label_baidu_key.setText("百度密钥：")
         self.Ui.gridLayout_32.addWidget(self.Ui.label_baidu_key, 6, 0, 1, 1)
 
-        self.Ui.lineEdit_baidu_key = self._clone_translate_line_edit()
+        self.Ui.lineEdit_baidu_key = QLineEdit(self.Ui.layoutWidget_2)
+        self.Ui.lineEdit_baidu_key.setMinimumSize(self.Ui.lineEdit_deepl_key.minimumSize())
+        self.Ui.lineEdit_baidu_key.setStyleSheet(self.Ui.lineEdit_deepl_key.styleSheet())
         self.Ui.lineEdit_baidu_key.setObjectName("lineEdit_baidu_key")
         self.Ui.gridLayout_32.addWidget(self.Ui.lineEdit_baidu_key, 6, 1, 1, 1)
-
-    def _clone_translate_line_edit(self) -> QLineEdit:
-        """克隆翻译页既有的密钥输入框, 保证尺寸策略与样式和相邻行完全一致."""
-        edit = QLineEdit(self.Ui.layoutWidget_2)
-        edit.setMinimumSize(self.Ui.lineEdit_deepl_key.minimumSize())
-        edit.setStyleSheet(self.Ui.lineEdit_deepl_key.styleSheet())
-        return edit
-
-    def _relayout_settings_pages(self) -> None:
-        """把配置页由固定坐标改为布局管理.
-
-        配置页原先每个 tab 都是「固定高度内容 + 固定坐标分组」, 加控件要手工挪位并重算总高度,
-        底部按钮栏还会压在滚动区上. 这里把三层容器依次换成布局:
-
-        1. 每个分组内部改为垂直布局, 高度随内容自适应;
-        2. 滚动内容区改为垂直排布分组, `widgetResizable` 打开后高度由布局决定;
-        3. tab 内滚动区铺满 tab, 并把底部按钮栏的高度让出来.
-
-        只改容器布局, 不动控件名与父子关系, 因此 `load_config` / `save_config` 里
-        的 `self.Ui.<name>` 引用不受影响.
-        """
-        tab_widget = self.Ui.tabWidget
-        for index in range(tab_widget.count()):
-            tab = tab_widget.widget(index)
-            if tab is None:
-                continue
-            area = tab.findChild(QScrollArea, options=Qt.FindChildOption.FindDirectChildrenOnly)
-            content = area.widget() if isinstance(area, QScrollArea) else None
-            if content is None:
-                continue
-            # QPlainTextEdit 的 sizeHint 固定为 192, 交给布局后会被拉到近 200px 高,
-            # 一个分组只能放下一两个站点. 这里按它原本声明的高度收口.
-            for edit in tab.findChildren(QPlainTextEdit):
-                if edit.maximumHeight() >= 1000:
-                    edit.setMaximumHeight(max(edit.minimumHeight(), edit.height()))
-            for group_box in content.findChildren(QGroupBox, options=Qt.FindChildOption.FindDirectChildrenOnly):
-                relayout_group_box(group_box)
-                normalize_compact_rows(group_box)
-            relayout_scroll_content(area)
-
-        relayout_settings_tabs(tab_widget)
-
-    def _apply_adaptive_layout(self) -> None:
-        """把主窗口由固定尺寸改为布局管理, 让窗口可以放大.
-
-        原先整个界面 (含侧边栏、页面区、每个页面内部) 都是绝对坐标, 窗口尺寸被
-        `setFixedSize` 锁死. 这里按「区域」拆分: 侧边栏固定宽度, 页面区吃掉剩余空间,
-        每个页面内部再按「顶部操作行 + 内容区」组织.
-
-        只改容器布局, 控件名与父子关系不变, 因此控制器里的 `self.Ui.<name>` 引用不受影响.
-        少数需要贴住页面边缘的浮动控件 (日志页图标按钮、失败列表覆盖层) 由
-        `_place_floating_widgets()` 在 `resizeEvent` 里跟随.
-        """
-        ui = self.Ui
-
-        # 外层: 侧边栏固定 210, 页面区伸展
-        outer = QHBoxLayout(ui.centralwidget)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        ui.widget_setting.setFixedWidth(210)
-        outer.addWidget(ui.widget_setting)
-        outer.addWidget(ui.stackedWidget, 1)
-
-        self._layout_sidebar()
-        self._layout_settings_page()
-        self._layout_log_page()
-        self._layout_net_page()
-        self._layout_about_page()
-        self._layout_tool_page()
-
-        # 隐藏页面在切换前不会执行布局, 浮动控件要等布局落定后再摆一次
-        ui.stackedWidget.currentChanged.connect(self._schedule_floating_layout)
-
-    def _layout_sidebar(self) -> None:
-        """侧边栏: 导航按钮固定在上方, 版本信息贴底."""
-        ui = self.Ui
-        # 版本信息原本按绝对坐标叠在侧边栏底部 (两行互相重叠), 先把它们装进同一个容器
-        # 再整体交给布局, 保持两行的相对位置不变.
-        bottom = QWidget(ui.widget_setting)
-        bottom.setObjectName("widget_bottom_info")
-        bottom.setFixedHeight(211)
-        ui.label_show_version.setParent(bottom)
-        ui.label_show_version.setGeometry(0, 0, 210, 201)
-        ui.label_local_number.setParent(bottom)
-        ui.label_local_number.setGeometry(0, 191, 21, 21)
-
-        layout = QVBoxLayout(ui.widget_setting)
-        # 无边框模式要给自绘的标题栏按钮让出位置, 有系统标题栏时只需 20
-        top_margin = 50 if manager.config.window_title == "hide" else 20
-        layout.setContentsMargins(0, top_margin, 0, 0)
-        layout.setSpacing(0)
-        ui.widget_buttons.setFixedHeight(341)
-        layout.addWidget(ui.widget_buttons)
-        layout.addStretch(1)
-        layout.addWidget(bottom)
-        # 无边框模式要把导航整体下移给标题栏让位, 布局化后只能改上边距
-        self._sidebar_layout = layout
-
-    def _layout_settings_page(self) -> None:
-        """配置页: 标签页伸展, 底部保存栏固定高度."""
-        ui = self.Ui
-        layout = QVBoxLayout(ui.page_setting)
-        layout.setContentsMargins(20, 10, 20, 10)
-        layout.setSpacing(6)
-        layout.addWidget(ui.tabWidget, 1)
-
-        bar = ui.label_config
-        bar.setFixedHeight(74)
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(20, 12, 20, 12)
-        row.setSpacing(12)
-        # QPushButton 在这套 QSS 下 sizeHint 只有 20px 左右, 交给布局会被压成一条,
-        # 按设计稿的原始宽高兜住.
-        for widget, width, height in (
-            (ui.label_241, 81, 40),
-            (ui.comboBox_change_config, 151, 30),
-            (ui.pushButton_save_new_config, 91, 40),
-            (ui.pushButton_init_config, 91, 40),
-            (ui.pushButton_save_config, 241, 50),
-        ):
-            widget.setMinimumSize(width, height)
-        row.addWidget(ui.label_241)
-        row.addWidget(ui.comboBox_change_config)
-        row.addStretch(1)
-        row.addWidget(ui.pushButton_save_new_config)
-        row.addWidget(ui.pushButton_init_config)
-        row.addWidget(ui.pushButton_save_config)
-        layout.addWidget(bar)
-
-    def _layout_log_page(self) -> None:
-        """日志页: 顶部操作行 + 两段日志区按 3:2 分配高度."""
-        ui = self.Ui
-        layout = QVBoxLayout(ui.page_log)
-        layout.setContentsMargins(20, 10, 10, 10)
-        layout.setSpacing(8)
-        ui.pushButton_scraper_failed_list.setMinimumWidth(300)
-        ui.pushButton_view_failed_list.setMinimumWidth(101)
-        ui.pushButton_start_cap2.setMinimumWidth(120)
-        top = QHBoxLayout()
-        top.setSpacing(8)
-        top.addWidget(ui.pushButton_scraper_failed_list)
-        top.addStretch(1)
-        top.addWidget(ui.pushButton_view_failed_list)
-        top.addWidget(ui.pushButton_start_cap2)
-        layout.addLayout(top)
-        for view, weight in ((ui.log_view_main, 3), (ui.log_view_request, 2)):
-            # LogView 默认 Preferred, 不改成 Expanding 就会停在 sizeHint 高度, 底部留白
-            view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-            layout.addWidget(view, weight)
-
-    def _layout_net_page(self) -> None:
-        """网络检测页: 顶部右侧按钮 + 日志区."""
-        ui = self.Ui
-        layout = QVBoxLayout(ui.page_net)
-        layout.setContentsMargins(20, 10, 10, 10)
-        layout.setSpacing(8)
-        ui.pushButton_check_net.setMinimumWidth(120)
-        top = QHBoxLayout()
-        top.addStretch(1)
-        top.addWidget(ui.pushButton_check_net)
-        layout.addLayout(top)
-        ui.log_view_net.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        layout.addWidget(ui.log_view_net, 1)
-
-    def _layout_about_page(self) -> None:
-        layout = QVBoxLayout(self.Ui.page_about)
-        layout.setContentsMargins(30, 0, 10, 4)
-        layout.addWidget(self.Ui.textBrowser_about)
-
-    def _layout_tool_page(self) -> None:
-        """工具页: 结构与配置页同构 (滚动区 + 若干分组), 直接复用布局迁移."""
-        ui = self.Ui
-        layout = QVBoxLayout(ui.page_tool)
-        layout.setContentsMargins(20, 0, 10, 10)
-        layout.addWidget(ui.scrollArea_10)
-
-        content = ui.scrollAreaWidgetContents_gongju
-        for group_box in content.findChildren(QGroupBox, options=Qt.FindChildOption.FindDirectChildrenOnly):
-            relayout_group_box(group_box)
-            normalize_compact_rows(group_box)
-        relayout_scroll_content(ui.scrollArea_10)
-
-    def _resize_main_page(self) -> None:
-        """主界面只让「右上结果列表 + 顶部路径行」跟随窗口.
-
-        信息区与封面区保持原尺寸: 封面区里的海报由刮削结果按图片实际大小 `resize()`,
-        交给布局反而会被布局覆盖. 放大窗口时把富余宽度让给右侧列表, 信息区位置不变.
-        """
-        ui = self.Ui
-        page = ui.page_main
-        width, height = page.width(), page.height()
-        if width <= 0 or height <= 0:
-            return
-        # 顶部: 路径行铺满, 两个按钮贴右
-        ui.label_file_path.setGeometry(30, 10, max(200, width - 60), 50)
-        start_x = width - 30 - 120
-        select_x = start_x - 8 - 101
-        ui.pushButton_start_cap.setGeometry(start_x, 13, 120, 40)
-        ui.pushButton_select_media_folder.setGeometry(select_x, 13, 101, 40)
-        ui.line_14.setGeometry(30, 60, max(200, width - 60), 20)
-
-        # 右侧结果列表: 保持顶部位置, 吃掉剩余宽高
-        tree_x = ui.treeWidget_number.geometry().x()
-        tree_width = max(202, width - tree_x - 18)
-        tree_height = max(200, height - 110 - 10)
-        ui.treeWidget_number.setGeometry(tree_x, 110, tree_width, tree_height)
-        ui.pushButton_tree_clear.setGeometry(tree_x + tree_width - 22, 110, 20, 20)
-
-    def _set_sidebar_top_margin(self, top: int) -> None:
-        """调整侧边栏导航的上边距, 为无边框模式的标题栏按钮让位."""
-        layout = getattr(self, "_sidebar_layout", None)
-        if layout is not None:
-            layout.setContentsMargins(0, top, 0, 0)
-
-    def _place_floating_widgets(self) -> None:
-        """摆放少数需要贴住页面边缘的浮动控件.
-
-        日志页的「显示/隐藏」「保存失败列表」两个图标按钮固定在左下角, 失败列表
-        (`textBrowser_log_main_3`) 是覆盖在日志区之上的浮层, 两者都不参与布局.
-        """
-        if not getattr(self, "Ui", None) or not hasattr(self.Ui, "page_log"):
-            return  # 窗口构造期间 resizeEvent 可能早于 setupUi
-        page = self.Ui.page_log
-        width, height = page.width(), page.height()
-        self.Ui.pushButton_show_hide_logs.move(0, max(0, height - 42))
-        self.Ui.pushButton_save_failed_list.move(0, max(0, height - 42))
-        self.Ui.textBrowser_log_main_3.setGeometry(0, 0, max(0, width - 130), height)
-        self._resize_main_page()
-
-    def _schedule_floating_layout(self, *_args) -> None:
-        """等这一轮布局完成后再摆浮动控件, 否则拿到的还是旧尺寸."""
-        QTimer.singleShot(0, self._place_floating_widgets)
-
-    # region 配置项搜索
-    def _open_config_search(self) -> None:
-        """打开配置项搜索浮层 (Ctrl+F)."""
-        from mdcx.views.config_search import ConfigSearchDialog
-
-        if getattr(self, "_config_search_dialog", None) is None:
-            self._config_search_dialog = ConfigSearchDialog(self)
-            self._config_search_dialog.field_selected.connect(self._jump_to_config_field)
-        dialog = self._config_search_dialog
-        dialog.prepare()
-        dialog.adjustSize()
-        frame = dialog.frameGeometry()
-        frame.moveCenter(self.frameGeometry().center())
-        dialog.move(frame.topLeft())
-        dialog.show()
-        dialog.raise_()
-
-    def _jump_to_config_field(self, match) -> None:
-        """切到字段所在页面, 滚动到位并高亮."""
-        container, target = self._locate_config_field(match)
-        if container is None:
-            signal_qt.show_log_text(f"\n 📍 「{match.spec.title}」位于「{match.label}」，无法定位\n")
-            return
-
-        page_index = self.Ui.stackedWidget.indexOf(container)
-        if page_index >= 0:
-            # 工具页 / 主界面上的字段: 先切页面
-            if self.Ui.stackedWidget.currentIndex() != page_index:
-                self.Ui.stackedWidget.setCurrentIndex(page_index)
-                self._change_page()
-            QTimer.singleShot(60, lambda: self._reveal_config_field(container, target))
-            return
-
-        tab_widget = self.Ui.tabWidget
-        if self.Ui.stackedWidget.currentIndex() != 4:
-            self.Ui.stackedWidget.setCurrentIndex(4)
-            self._change_page()
-        tab_widget.setCurrentIndex(tab_widget.indexOf(container))
-        # 等标签页完成布局与滚动区高度计算, 否则 ensureWidgetVisible 拿到的还是旧几何
-        QTimer.singleShot(60, lambda: self._reveal_config_field(container, target))
-
-    def _reveal_config_field(self, container, target) -> None:
-        """滚动到目标控件并闪一下边框."""
-        area = container.findChild(QScrollArea)
-        if target is None:
-            if area is not None:
-                area.verticalScrollBar().setValue(0)
-            return
-        if area is not None:
-            area.ensureWidgetVisible(target, 0, 80)
-        self._flash_widget(target)
-
-    def _tab_of_widget(self, widget: QWidget):
-        """向上找控件所属的配置标签页."""
-        parent = widget
-        while parent is not None:
-            if self.Ui.tabWidget.indexOf(parent) >= 0:
-                return parent
-            parent = parent.parentWidget()
-        return None
-
-    def _page_of_widget(self, widget: QWidget):
-        """向上找控件所属的 stackedWidget 页面."""
-        stacked = self.Ui.stackedWidget
-        parent = widget
-        while parent is not None:
-            if stacked.indexOf(parent) >= 0:
-                return parent
-            parent = parent.parentWidget()
-        return None
-
-    def _locate_config_field(self, match):
-        """定位字段所在的容器与控件.
-
-        三级策略, 命中即返回:
-
-        1. `FIELD_WIDGETS` 里的显式绑定 (从 `load_config` 的赋值关系生成), 最可靠;
-        2. 页面名对应的标签页 + `<类型>_<字段名>` 命名约定;
-        3. 该标签页内按字段 title 匹配标签文字.
-
-        Returns:
-            `(容器, 控件)`; 容器可能是配置标签页、工具页或主界面; 找不到时返回 `(None, None)`.
-        """
-        ui = self.Ui
-        binding = FIELD_WIDGETS.get(match.spec.key, "")
-        if binding:
-            for root in (ui.tabWidget, ui.page_tool, ui.page_main):
-                found = root.findChild(QWidget, binding)
-                if found is None:
-                    continue
-                tab = self._tab_of_widget(found)
-                if tab is not None:
-                    return tab, found
-                page = self._page_of_widget(found)
-                if page is not None:
-                    return page, found
-
-        tab = None
-        for i in range(ui.tabWidget.count()):
-            if ui.tabWidget.tabText(i).strip() == match.page:
-                tab = ui.tabWidget.widget(i)
-                break
-        if tab is None:
-            return None, None
-
-        key = match.spec.key
-        if key:
-            for prefix in (
-                "lineEdit_",
-                "checkBox_",
-                "comboBox_",
-                "plainTextEdit_",
-                "spinBox_",
-                "doubleSpinBox_",
-                "horizontalSlider_",
-            ):
-                found = tab.findChild(QWidget, prefix + key)
-                if found is not None:
-                    return tab, found
-        return tab, self._find_label_by_title(tab, match.spec.title)
-
-    @staticmethod
-    def _normalize_label_text(text: str) -> str:
-        return text.replace("：", "").replace(":", "").replace(" ", "").strip()
-
-    def _find_label_by_title(self, tab, title: str):
-        """按标签文字找控件.
-
-        配置页的标签文本大多等于字段的 title, 因此可以不维护映射表; 个别标签带冒号
-        或空格, 归一化后再比。找不到精确匹配时退回包含匹配。
-        """
-        target = self._normalize_label_text(title)
-        if not target:
-            return None
-        labels = [label for label in tab.findChildren(QLabel) if self._normalize_label_text(label.text())]
-        for label in labels:
-            if self._normalize_label_text(label.text()) == target:
-                return label
-        for label in labels:
-            if target in self._normalize_label_text(label.text()):
-                return label
-        return None
-
-    def _flash_widget(self, target: QWidget) -> None:
-        """在控件外围闪一次边框.
-
-        不改控件自身的 stylesheet (会覆盖主题样式), 而是在同层贴一个鼠标穿透的浮层,
-        1.6 秒后自动销毁。
-        """
-        parent = target.parentWidget()
-        if parent is None:
-            return
-        overlay = QWidget(parent)
-        overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        overlay.setStyleSheet("border: 2px solid #4a86e8; border-radius: 6px; background: rgba(74, 134, 232, 36);")
-        overlay.setGeometry(target.geometry().adjusted(-4, -4, 4, 4))
-        overlay.show()
-        overlay.raise_()
-        QTimer.singleShot(1600, overlay.deleteLater)
-
-    # endregion
-
-    def resizeEvent(self, a0):
-        super().resizeEvent(a0)
-        self._schedule_floating_layout()
 
     def Init_Ui(self): ...
 
@@ -855,8 +609,6 @@ class MyMAinWindow(QMainWindow):
         # QShortcut(QKeySequence(self.tr("Esc")), self, self.hide)
         QShortcut(QKeySequence(self.tr("Ctrl+M")), self, self.pushButton_min_clicked2)
         QShortcut(QKeySequence(self.tr("Ctrl+W")), self, self.ready_to_exit)
-        # 配置项搜索: 12 个标签页、150 多个字段, 靠翻页找太慢
-        QShortcut(QKeySequence(self.tr("Ctrl+F")), self, self._open_config_search)
 
         self.Ui.page_main.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.Ui.page_main.customContextMenuRequested.connect(self._menu)
@@ -973,37 +725,7 @@ class MyMAinWindow(QMainWindow):
         return super().eventFilter(a0, a1)
 
     def showEvent(self, a0):
-        # 只在首次显示时恢复上次的窗口尺寸; 之后从托盘恢复要保持当前大小
-        if not getattr(self, "_window_size_restored", False):
-            self._window_size_restored = True
-            self._restore_window_size()
-
-    # region 窗口尺寸记忆
-    def _ui_state_path(self):
-        return manager.data_folder / "ui_state.json"
-
-    def _restore_window_size(self) -> None:
-        """恢复上次退出时的窗口尺寸; 读不到就保持默认."""
-        try:
-            data = json.loads(self._ui_state_path().read_text(encoding="utf-8"))
-            width, height = int(data["width"]), int(data["height"])
-        except (OSError, ValueError, KeyError, TypeError):
-            return
-        # 小于最小尺寸时交给 Qt 收敛, 避免页面被挤坏
-        self.resize(max(width, 1089), max(height, 700))
-
-    def _save_window_size(self) -> None:
-        if not self.isVisible() or self.isMaximized() or self.isMinimized():
-            return
-        try:
-            self._ui_state_path().write_text(
-                json.dumps({"width": self.width(), "height": self.height()}, ensure_ascii=False),
-                encoding="utf-8",
-            )
-        except OSError:
-            pass
-
-    # endregion
+        self.resize(1030, 700)  # 调整窗口大小
 
     # 当隐藏边框时，最小化后，点击任务栏时，需要监听事件，在恢复窗口时隐藏边框
     def changeEvent(self, a0):
@@ -1023,7 +745,6 @@ class MyMAinWindow(QMainWindow):
         # activeAppName = AppKit.NSWorkspace.sharedWorkspace().activeApplication()['NSApplicationName'] # 活动窗口的标题
 
     def closeEvent(self, a0):
-        self._save_window_size()
         self.ready_to_exit()
         if a0:
             a0.ignore()
@@ -1041,7 +762,7 @@ class MyMAinWindow(QMainWindow):
             self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)  # 隐藏标题栏
             self.Ui.pushButton_close.setVisible(True)
             self.Ui.pushButton_min.setVisible(True)
-            self._set_sidebar_top_margin(50)
+            self.Ui.widget_buttons.move(0, 50)
 
         else:  # 显示标题栏
             if self.window_radius == 5:
@@ -1052,7 +773,7 @@ class MyMAinWindow(QMainWindow):
             self.setWindowFlag(Qt.WindowType.FramelessWindowHint, False)  # 显示标题栏
             self.Ui.pushButton_close.setVisible(False)
             self.Ui.pushButton_min.setVisible(False)
-            self._set_sidebar_top_margin(20)
+            self.Ui.widget_buttons.move(0, 20)
 
         if bool(self.dark_mode != self.Ui.checkBox_dark_mode.isChecked()):
             self.show_flag = True
@@ -1095,85 +816,9 @@ class MyMAinWindow(QMainWindow):
             pass
 
     # region 拖动窗口
-    # 无边框模式下靠近边缘的判定宽度
-    RESIZE_MARGIN = 6
-    # WM_NCHITTEST 与它要求的返回值, 让系统自己去处理边缘缩放
-    _WM_NCHITTEST = 0x0084
-    # nativeEvent 里 message 可以安全当成 MSG 解析的事件类型, 其余类型指针指向的是别的结构体
-    _MSG_EVENT_TYPES = (b"windows_generic_MSG", b"windows_dispatcher_MSG")
-    _HIT_TEST = {
-        Qt.Edge.LeftEdge: 10,
-        Qt.Edge.RightEdge: 11,
-        Qt.Edge.TopEdge: 12,
-        Qt.Edge.LeftEdge | Qt.Edge.TopEdge: 13,
-        Qt.Edge.RightEdge | Qt.Edge.TopEdge: 14,
-        Qt.Edge.BottomEdge: 15,
-        Qt.Edge.LeftEdge | Qt.Edge.BottomEdge: 16,
-        Qt.Edge.RightEdge | Qt.Edge.BottomEdge: 17,
-    }
-
-    def _resize_edges(self, pos: QPoint) -> Qt.Edge:
-        """判断鼠标是否落在窗口边缘, 返回需要拖拽的边缘组合.
-
-        无边框窗口(FramelessWindowHint)没有系统边框, 必须自己接管边缘拖拽,
-        否则窗口一旦放开尺寸限制就再也拉不动.
-        """
-        if not self.window_radius:  # 有系统标题栏时交给窗口管理器
-            return Qt.Edge(0)
-        edges = Qt.Edge(0)
-        if pos.x() <= self.RESIZE_MARGIN:
-            edges |= Qt.Edge.LeftEdge
-        elif pos.x() >= self.width() - self.RESIZE_MARGIN:
-            edges |= Qt.Edge.RightEdge
-        if pos.y() <= self.RESIZE_MARGIN:
-            edges |= Qt.Edge.TopEdge
-        elif pos.y() >= self.height() - self.RESIZE_MARGIN:
-            edges |= Qt.Edge.BottomEdge
-        return edges
-
-    @staticmethod
-    def _cursor_for_edges(edges: Qt.Edge) -> Qt.CursorShape:
-        if edges in (Qt.Edge.LeftEdge | Qt.Edge.TopEdge, Qt.Edge.RightEdge | Qt.Edge.BottomEdge):
-            return Qt.CursorShape.SizeFDiagCursor
-        if edges in (Qt.Edge.RightEdge | Qt.Edge.TopEdge, Qt.Edge.LeftEdge | Qt.Edge.BottomEdge):
-            return Qt.CursorShape.SizeBDiagCursor
-        if edges & (Qt.Edge.LeftEdge | Qt.Edge.RightEdge):
-            return Qt.CursorShape.SizeHorCursor
-        if edges & (Qt.Edge.TopEdge | Qt.Edge.BottomEdge):
-            return Qt.CursorShape.SizeVerCursor
-        return Qt.CursorShape.ArrowCursor
-
-    def nativeEvent(self, eventType, message):
-        """接管 Windows 的 WM_NCHITTEST, 让无边框窗口的边缘可以拖拽缩放.
-
-        纯 Qt 层的 `startSystemResize()` 需要先拿到鼠标按下事件, 而边缘通常落在子控件
-        (侧边栏、页面容器) 上, 事件到不了主窗口. 直接把 hit-test 结果回给系统最可靠;
-        非 Windows 平台仍走 `mousePressEvent` 里的兜底逻辑.
-        """
-        if IS_WINDOWS and self.window_radius and self.isVisible():
-            if bytes(eventType) in self._MSG_EVENT_TYPES:
-                try:
-                    msg = ctypes.wintypes.MSG.from_address(int(message))
-                except (ValueError, TypeError, OSError):
-                    msg = None
-                if msg is not None and msg.message == self._WM_NCHITTEST:
-                    x = ctypes.c_short(msg.lParam & 0xFFFF).value
-                    y = ctypes.c_short((msg.lParam >> 16) & 0xFFFF).value
-                    hit = self._HIT_TEST.get(self._resize_edges(self.mapFromGlobal(QPoint(x, y))))
-                    if hit is not None:
-                        return True, hit
-        # 这里不能调 `super().nativeEvent()`: PyQt6 里在重写的 nativeEvent 内回调基类实现
-        # 会在窗口首次显示(第一个 WM_WINDOWPOSCHANGING)时触发访问违例, 进程直接消失.
-        # QWidget 的默认实现本来就是「不处理」, 直接返回 (False, 0) 语义等价.
-        return False, 0
-
     # 按下鼠标
     def mousePressEvent(self, a0):
         if a0 and a0.button() == Qt.MouseButton.LeftButton:
-            edges = self._resize_edges(a0.position().toPoint())
-            handle = self.windowHandle()
-            if edges and handle is not None and handle.startSystemResize(edges):
-                return  # 交给系统做窗口缩放
             self.m_drag = True
             self.m_DragPosition = a0.globalPosition().toPoint() - self.pos()
             self.setCursor(QCursor(Qt.CursorShape.OpenHandCursor))  # 按下左键改变鼠标指针样式为手掌
@@ -1193,9 +838,7 @@ class MyMAinWindow(QMainWindow):
         else:
             self.m_drag = False
             self.m_DragPosition = None
-            # 靠近边缘时给出可拉伸的指针提示
-            edges = self._resize_edges(a0.position().toPoint()) if a0 else Qt.Edge(0)
-            self.setCursor(QCursor(self._cursor_for_edges(edges)))
+            self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
 
     # endregion
 
