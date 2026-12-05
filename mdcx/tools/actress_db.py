@@ -31,19 +31,31 @@ class ActressDB:
 
         keyword = actor_info.name
         cur = cls.DB.cursor()
-        if s := cur.execute(f"select Name, Alias from Names where Alias='{keyword}'").fetchone():
-            name, alias = s
-        else:
-            s = cur.execute(f"select Name, Alias from Names where Alias like '{keyword}%'").fetchone()
-            if not s:
-                return 0, f"❌ 数据库中未找到姓名: {keyword}"
-            name, alias = s
+        try:
+            match = cur.execute("select Name, Alias from Names where Alias = ? limit 1", (keyword,)).fetchone()
+            if not match:
+                escaped_keyword = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                matches = cur.execute(
+                    "select Name, Alias from Names where Alias like ? escape '\\' limit 2",
+                    (escaped_keyword + "%",),
+                ).fetchall()
+                if len(matches) > 1:
+                    return 0, f"❌ 数据库中姓名前缀匹配到多个结果: {keyword}"
+                if not matches:
+                    return 0, f"❌ 数据库中未找到姓名: {keyword}"
+                match = matches[0]
+            name, alias = match
 
-        res = cur.execute(
-            f"select Href,Cup,Height,Bust,Waist,Hip,Birthday,Birthplace,Account,CareerPeriod from Info where Name = '{name}'"
-        )
-        href, cup, height, bust, waist, hip, birthday, birthplace, account, career_period = res.fetchone()
-        cur.close()
+            row = cur.execute(
+                "select Href,Cup,Height,Bust,Waist,Hip,Birthday,Birthplace,Account,CareerPeriod "
+                "from Info where Name = ? limit 1",
+                (name,),
+            ).fetchone()
+        finally:
+            cur.close()
+        if not row:
+            return 0, f"❌ 数据库中没有演员资料: {name}"
+        href, cup, height, bust, waist, hip, birthday, birthplace, account, career_period = row
 
         # 收集处理结果信息
         messages = []
@@ -58,8 +70,9 @@ class ActressDB:
         if bust or waist or hip:
             tags.append(f"三围: {bust}/{waist}/{hip}")
         if birthday:
-            actor_info.birthday = birthday[:10]
-            actor_info.year = birthday[:4]
+            if actor_info.birthday == "0000-00-00":
+                actor_info.birthday = birthday[:10]
+                actor_info.year = birthday[:4]
             tags.append("出生日期: " + birthday[:10])
             tags.append("年龄: " + str(datetime.datetime.now().year - int(birthday[:4])))
         if career_period:
@@ -67,7 +80,7 @@ class ActressDB:
 
         if tags:
             messages.append(f"\t🏷️ 标签已添加: {' | '.join(tags)}")
-            actor_info.tags.extend(tags)
+            actor_info.tags.extend(tag for tag in tags if tag not in actor_info.tags)
 
         # 添加外部链接
         if "Twitter" not in actor_info.provider_ids and account:
@@ -75,14 +88,13 @@ class ActressDB:
             if res:
                 actor_info.provider_ids["Twitter"] = res.group(1)
                 messages.append(f"\t🐦 Twitter ID 已添加: {res.group(1)}")
-        actor_info.provider_ids["minnano-av"] = href
-        actor_info.provider_ids["javdb"] = name  # 偷懒, 用名字代替, 对应插件中定义为搜索页
+        actor_info.provider_ids.setdefault("minnano-av", href)
+        actor_info.provider_ids.setdefault("javdb", name)  # 对应插件中定义为搜索页
         messages.append(f"\t🌐 minnano-av 链接已添加: {href}")
 
         # 添加其他信息
-        if actor_info.locations == ["日本"] or not actor_info.locations:
-            birthplace = "日本" if not birthplace else "日本·" + birthplace.replace("県", "县")
-            actor_info.locations = [birthplace]
+        if (actor_info.locations == ["日本"] or not actor_info.locations) and birthplace:
+            actor_info.locations = ["日本·" + birthplace.replace("県", "县")]
         if not actor_info.taglines:
             actor_info.taglines = ["日本AV女优"]
         if not actor_info.overview:

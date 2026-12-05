@@ -1,5 +1,5 @@
 {
-  "config_version": 3,
+  "config_version": 4,
   "media_path": "D:\\Media\\Input",
   "softlink_path": "X:\\Media\\Softlink",
   "success_output_folder": "D:\\Media\\Input",
@@ -958,5 +958,6 @@
   ],
   "timed_interval": "PT40M",
   "rest_count": 500,
-  "rest_time": "PT20M"
+  "rest_time": "PT20M",
+  "tmdb_api_key": ""
 }

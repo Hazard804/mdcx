@@ -138,6 +138,40 @@ async def test_same_host_reuses_fingerprint_until_reset(monkeypatch: pytest.Monk
     await client.close()
 
 
+def test_tmdb_host_is_throttled_below_documented_upper_limit():
+    profile = web_async._HOST_THROTTLE_PROFILES["api.themoviedb.org"]
+
+    assert profile["max_concurrency"] <= 6
+    assert profile["throttle_retries"] >= 1
+    assert profile["reset_on_ratelimit"] is False
+
+
+@pytest.mark.asyncio
+async def test_request_redacts_api_key_from_transport_errors(monkeypatch: pytest.MonkeyPatch):
+    client = AsyncWebClient(timeout=1)
+    logs = []
+
+    async def failed_request(**_kwargs):
+        raise web_async.RequestException("transport failed with test-secret")
+
+    monkeypatch.setattr(client, "_curl_request", failed_request)
+    monkeypatch.setattr(client, "_log", logs.append)
+    monkeypatch.setattr(client.limiters, "get", lambda _host: SimpleNamespace(acquire=lambda: asyncio.sleep(0)))
+    client.host_throttles["api.themoviedb.org"] = None
+
+    response, error = await client.request(
+        "GET",
+        "https://api.themoviedb.org/3/search/person",
+        params={"api_key": "test-secret", "query": "Yua"},
+        retry_count=1,
+    )
+
+    assert response is None
+    assert "test-secret" not in error
+    assert all("test-secret" not in log for log in logs)
+    await client.close()
+
+
 @pytest.mark.asyncio
 async def test_retryable_http_status_switches_fingerprint(monkeypatch: pytest.MonkeyPatch):
     client = AsyncWebClient(timeout=1, retry=2)

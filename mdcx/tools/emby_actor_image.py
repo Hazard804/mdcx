@@ -29,7 +29,14 @@ from ..signals import signal
 from ..utils import get_used_time
 from ..utils.file import copy_file_async
 
-JELLYFIN_PERSON_FIELDS = ("Overview", "ProviderIds", "ProductionLocations", "Taglines", "Genres", "Tags")
+PERSON_DETAIL_FIELDS = ("Overview", "ProviderIds", "ProductionLocations", "Taglines", "Genres", "Tags")
+# Emby 的 /emby/Persons 还能返回生日与年份(列表直接给出, 免去逐个演员取详情)。
+# Jellyfin 的 ItemFields 未必认这两个名字, 只对 Emby 追加, 避免老版本忽略整串字段。
+EMBY_EXTRA_PERSON_FIELDS = ("PremiereDate", "ProductionYear")
+# 兼容旧名字, 这批字段两边服务器都要用
+JELLYFIN_PERSON_FIELDS = PERSON_DETAIL_FIELDS
+# 演员列表分页大小。Emby 10 万演员一次性取回约 90MB, 分页后单页 1.2MB 左右, 内存可控
+ACTOR_LIST_PAGE_SIZE = 2000
 
 # 并发与体积控制。这里刻意写成常量而不是配置项: 取值只跟下载源限速和本地服务器的承受能力有关,
 # 让用户去调这些参数只会增加出错概率。
@@ -81,8 +88,9 @@ def _looks_like_non_actress(name: str) -> bool:
 
 
 async def _get_actor_detail(actor: dict) -> tuple[dict | None, str]:
-    # Jellyfin 的 /Persons 列表已可返回补全信息所需字段，避免逐个演员再请求一次详情接口。
-    if _is_jellyfin_server() and any(field in actor for field in JELLYFIN_PERSON_FIELDS):
+    # 列表接口已经带齐补全所需字段时直接复用, 不再逐个演员请求详情。
+    # Emby 的 /emby/Persons 支持 Fields 后同样适用: 10 万演员可省掉 10 万次详情请求。
+    if any(field in actor for field in PERSON_DETAIL_FIELDS):
         return actor, ""
 
     _, actor_person, _, _, _, _ = _generate_server_url(actor)
@@ -115,27 +123,10 @@ async def update_emby_actor_photo() -> None:
 async def _get_emby_actor_list() -> list[dict]:
     _raise_if_stop_requested()
     base_url = str(manager.config.emby_url).rstrip("/")
-    headers = None
-    # 获取 emby 的演员列表
-    if "emby" == manager.config.server_type:
-        server_name = "Emby"
-        url = base_url + "/emby/Persons?api_key=" + manager.config.api_key
-        # http://192.168.5.191:8096/emby/Persons?api_key=ee9a2f2419704257b1dd60b975f2d64e
-        # http://192.168.5.191:8096/emby/Persons/梦乃爱华?api_key=ee9a2f2419704257b1dd60b975f2d64e
-        if manager.config.user_id:
-            url += f"&userid={manager.config.user_id}"
-    else:
-        server_name = "Jellyfin"
-        headers = _build_jellyfin_headers()
-        url = _append_query(
-            base_url + "/Persons",
-            {
-                "personTypes": "Actor",
-                "fields": ",".join(JELLYFIN_PERSON_FIELDS),
-                "enableImages": "true",
-                "userId": manager.config.user_id,
-            },
-        )
+    is_emby = "emby" == manager.config.server_type
+    server_name = "Emby" if is_emby else "Jellyfin"
+    fields = ",".join(PERSON_DETAIL_FIELDS + (EMBY_EXTRA_PERSON_FIELDS if is_emby else ()))
+    headers = None if is_emby else _build_jellyfin_headers()
 
     signal.show_log_text(f"{ICON_TIME} 正在连接 {server_name} 服务器…")
 
@@ -143,18 +134,60 @@ async def _get_emby_actor_list() -> list[dict]:
         signal.show_log_text(f" {ICON_ERROR} {server_name} API 密钥未填写")
         return []
 
-    async with manager.acquire_computed() as computed:
-        response, error = await computed.async_client.get_json(url, headers=headers, use_proxy=False)
-    _raise_if_stop_requested()
-    if response is None:
-        signal.show_log_text(f" {ICON_ERROR} {server_name} 连接失败，请检查地址与 API 密钥是否正确\n{error}")
-        return []
+    # 两边都分页取, 并显式带上补全所需字段:
+    # Emby 的 /emby/Persons 支持 Fields, 拿到 Overview 后就不必再给每个演员发详情请求。
+    items: list[dict] = []
+    total = 0
+    while True:
+        _raise_if_stop_requested()
+        if is_emby:
+            params: dict[str, str | int | None] = {
+                "api_key": manager.config.api_key,
+                "Fields": fields,
+                "Limit": ACTOR_LIST_PAGE_SIZE,
+                "StartIndex": len(items),
+            }
+            if manager.config.user_id:
+                params["userid"] = manager.config.user_id
+            url = _append_query(base_url + "/emby/Persons", params)
+        else:
+            url = _append_query(
+                base_url + "/Persons",
+                {
+                    "personTypes": "Actor",
+                    "fields": fields,
+                    "enableImages": "true",
+                    "userId": manager.config.user_id,
+                    "limit": ACTOR_LIST_PAGE_SIZE,
+                    "startIndex": len(items),
+                },
+            )
 
-    actor_list = response.get("Items", [])
-    signal.show_log_text(f" {ICON_SUCCESS} {server_name} 连接成功，共 {len(actor_list)} 个演员")
-    if not actor_list:
+        async with manager.acquire_computed() as computed:
+            response, error = await computed.async_client.get_json(url, headers=headers, use_proxy=False)
+        _raise_if_stop_requested()
+
+        if response is None:
+            if items:
+                signal.show_log_text(f" {ICON_WARN} {server_name} 演员列表读取中断，已取到 {len(items)} 个\n{error}")
+                return items
+            signal.show_log_text(f" {ICON_ERROR} {server_name} 连接失败，请检查地址与 API 密钥是否正确\n{error}")
+            return []
+
+        page = response.get("Items") or []
+        items.extend(page)
+        total = int(response.get("TotalRecordCount") or 0) or total
+
+        # 最后一页: 返回不足一页, 或已取满服务器给出的总数
+        if len(page) < ACTOR_LIST_PAGE_SIZE or (total and len(items) >= total):
+            break
+        if len(items) % 10000 < ACTOR_LIST_PAGE_SIZE:
+            signal.show_log_text(f"{ICON_TIME} {server_name} 演员列表 {len(items)}/{total or '?'}")
+
+    signal.show_log_text(f" {ICON_SUCCESS} {server_name} 连接成功，共 {len(items)} 个演员")
+    if not items:
         signal.show_log_text(f" {ICON_WARN} {server_name} 未返回任何演员")
-    return actor_list
+    return items
 
 
 def _generate_server_url(actor_js: dict) -> tuple[str, str, str, str, str, str]:

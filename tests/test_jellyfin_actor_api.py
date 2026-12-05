@@ -159,3 +159,53 @@ def test_generate_server_url_uses_new_jellyfin_endpoints(monkeypatch: pytest.Mon
     assert "api_key" not in backdrop_url
     assert "api_key" not in backdrop_url_0
     assert "api_key" not in update_url
+
+
+@pytest.mark.asyncio
+async def test_get_emby_actor_list_pages_and_requests_detail_fields(monkeypatch: pytest.MonkeyPatch):
+    """Emby 列表必须分页并带 Fields, 否则要么一次 90MB, 要么每个演员再请求一次详情。"""
+    urls: list[str] = []
+
+    async def fake_get_json(url: str, *, headers=None, use_proxy=True, **kwargs):
+        urls.append(url)
+        start = int(parse_qs(urlparse(url).query)["StartIndex"][0])
+        page = [{"Name": f"演员{start + 1}", "Id": str(start + 1)}, {"Name": f"演员{start + 2}", "Id": str(start + 2)}]
+        if start >= 2:
+            page = [{"Name": "演员3", "Id": "3"}]
+        return {"Items": page, "TotalRecordCount": 3}, ""
+
+    monkeypatch.setattr(manager.config, "server_type", "emby")
+    monkeypatch.setattr(manager.config, "emby_url", "http://127.0.0.1:8922")
+    monkeypatch.setattr(manager.config, "api_key", "secret-token")
+    monkeypatch.setattr(manager.config, "user_id", "")
+    monkeypatch.setattr(emby_actor_image, "ACTOR_LIST_PAGE_SIZE", 2)
+    monkeypatch.setattr(manager.computed.async_client, "get_json", fake_get_json)
+    monkeypatch.setattr(emby_actor_image.signal, "show_log_text", lambda text: None)
+
+    actor_list = await emby_actor_image._get_emby_actor_list()
+
+    assert [item["Name"] for item in actor_list] == ["演员1", "演员2", "演员3"]
+    assert len(urls) == 2
+    query = parse_qs(urlparse(urls[0]).query)
+    assert query["Fields"][0] == ",".join(
+        emby_actor_image.PERSON_DETAIL_FIELDS + emby_actor_image.EMBY_EXTRA_PERSON_FIELDS
+    )
+    assert query["Limit"] == ["2"]
+    assert query["StartIndex"] == ["0"]
+    assert query["api_key"] == ["secret-token"]
+
+
+@pytest.mark.asyncio
+async def test_get_actor_detail_reuses_emby_list_payload(monkeypatch: pytest.MonkeyPatch):
+    actor = {"Name": "演员A", "Id": "1", "Overview": "", "ProviderIds": {}, "Taglines": []}
+
+    async def fake_get_json(*args, **kwargs):
+        raise AssertionError("列表已带字段时不应再请求演员详情")
+
+    monkeypatch.setattr(manager.config, "server_type", "emby")
+    monkeypatch.setattr(manager.computed.async_client, "get_json", fake_get_json)
+
+    result, error = await emby_actor_image._get_actor_detail(actor)
+
+    assert result is actor
+    assert error == ""

@@ -6,12 +6,15 @@ import asyncio
 import os
 import re
 import shutil
+import tempfile
 import time
 import traceback
+from pathlib import Path
 
 import aiofiles
 import aiofiles.os
 from lxml import etree
+from PIL import Image
 
 from ..base.web import download_file_with_filepath
 from ..config.enums import EmbyAction
@@ -26,15 +29,20 @@ from ..utils import get_used_time
 from ..utils.file import copy_file_async
 from .actress_db import ActressDB
 from .emby_actor_image import (
+    UPLOAD_FACE_MAX_SIDE,
     _build_jellyfin_headers,
     _generate_server_url,
     _get_actor_detail,
     _get_emby_actor_list,
     _get_gfriends_actor_data,
     _is_jellyfin_server,
+    _upload_actor_photo,
     update_emby_actor_photo,
 )
+from .tmdb_actor import get_tmdb_actor_data, get_tmdb_profile_path, merge_tmdb_actor_data
 from .wiki import get_detail, search_wiki
+
+ACTOR_INFO_CONCURRENCY = 8
 
 
 class ActorTaskStopped(Exception): ...
@@ -85,18 +93,28 @@ async def update_emby_actor_info() -> None:
         actor_list = await _get_emby_actor_list()
         _raise_if_stop_requested()
 
+        semaphore = asyncio.Semaphore(ACTOR_INFO_CONCURRENCY)
+
+        async def process_with_limit(actor: dict) -> tuple[int, str]:
+            async with semaphore:
+                return await _process_actor_async(actor, emby_on)
+
         for actor in actor_list:
             _raise_if_stop_requested()
-            actor_name = actor.get("Name")
+            actor_name = actor.get("Name") or ""
             # 名字含有空格时跳过
+            if not actor_name:
+                continue
             if re.search(r"[ .·・-]", actor_name):
                 signal.show_log_text(f"⏭ {actor_name}: 名字含空格等分隔符，识别为非女优，跳过")
                 continue
-            task = asyncio.create_task(_process_actor_async(actor, emby_on))
+            task = asyncio.create_task(process_with_limit(actor))
             tasks.append(task)
 
         db = 0
         wiki = 0
+        tmdb = 0
+        photos = 0
         updated = 0
         for task in asyncio.as_completed(tasks):
             _raise_if_stop_requested()
@@ -104,11 +122,14 @@ async def update_emby_actor_info() -> None:
             _raise_if_stop_requested()
             updated += flag != 0
             wiki += flag & 1
-            db += flag >> 1
+            db += bool(flag & 2)
+            tmdb += bool(flag & 4)
+            photos += bool(flag & 8)
             signal.show_log_text(msg)
 
         signal.show_log_text(
-            f"\n🎉🎉🎉 补全完成！！！ 用时 {get_used_time(start_time)} 秒 共更新: {updated} Wiki 获取: {wiki} 数据库: {db}"
+            f"\n🎉🎉🎉 补全完成！！！ 用时 {get_used_time(start_time)} 秒 共更新: {updated} "
+            f"Wiki 获取: {wiki} 数据库: {db} TMDb: {tmdb} TMDb头像: {photos}"
         )
 
         if EmbyAction.ACTOR_INFO_PHOTO in emby_on:
@@ -133,7 +154,7 @@ async def update_emby_actor_info() -> None:
 
 async def _process_actor_async(actor: dict, emby_on: list[EmbyAction]) -> tuple[int, str]:
     """异步处理单个演员信息"""
-    actor_name = actor.get("Name", "Unknown Actor")
+    actor_name = actor.get("Name") or "Unknown Actor"
     try:
         _raise_if_stop_requested()
         server_id = actor.get("ServerId", "")
@@ -145,54 +166,171 @@ async def _process_actor_async(actor: dict, emby_on: list[EmbyAction]) -> tuple[
         if res is None:
             return 0, f"❌ {actor_name}: Emby/Jellyfin 获取演员信息错误！\n    错误信息: {error}"
 
-        overview = res.get("Overview", "")
-        if overview and "无维基百科信息" not in overview and EmbyAction.ACTOR_INFO_MISS in emby_on:
-            return 0, f"✅ {actor_name}: Emby/Jellyfin 已有演员信息！跳过！"
-
         actor_info = EMbyActressInfo(name=actor_name, server_id=server_id, id=actor_id)
-        db_exist = 0
+        _preserve_existing_actor_fields(actor_info, res)
+        has_image = bool(actor.get("ImageTags"))
+        server_overview = actor_info.overview
+        server_taglines = list(actor_info.taglines)
+        # 已有完整资料且只补缺失时, 不再请求维基, 也不重写服务器上的内容
+        skip_info = bool(
+            server_overview and "无维基百科信息" not in server_overview and EmbyAction.ACTOR_INFO_MISS in emby_on
+        )
+
+        logs: list[str] = []
         wiki_found = 0
-        # wiki
-        logs = []
-        res, msg = await search_wiki(actor_info)
-        _raise_if_stop_requested()
-        logs.append(msg)
-        if res is not None:
-            result, error = await get_detail(res, msg, actor_info)
+        db_exist = 0
+        tmdb_found = 0
+        photo_uploaded = 0
+        tmdb_profile_path = ""
+
+        # 维基与 TMDb 互不依赖; 但 TMDb 能直接用维基带回的人物 id 省掉搜索, 所以等维基"搜索"这一步
+        # (通常 0.5~1s) 回来后再发 TMDb 请求, 让它和更耗时的维基页面抓取并行。
+        # 已有资料时不需要维基, TMDb 直接开始。
+        tmdb_task = None
+        if skip_info and manager.config.tmdb_api_key:
+            tmdb_task = asyncio.create_task(
+                get_tmdb_actor_data(actor_name, emby_on, tmdb_id=str(actor_info.provider_ids.get("Tmdb") or ""))
+            )
+
+        if not skip_info:
+            wiki_url, msg = await search_wiki(actor_info)
             _raise_if_stop_requested()
-            if result:  # 成功
-                wiki_found = 1
-        # db
-        if manager.config.use_database:
-            if "数据库补全" in overview and EmbyAction.ACTOR_INFO_MISS in emby_on:  # 已有数据库信息
-                db_exist = 0
-                logs.append(f"{actor_name}: 已有数据库信息")
-            else:
-                db_exist, msg = ActressDB.update_actor_info_from_db(actor_info)
-                logs.append(msg)
+            logs.append(msg)
+            if manager.config.tmdb_api_key:
+                tmdb_task = asyncio.create_task(
+                    get_tmdb_actor_data(actor_name, emby_on, tmdb_id=str(actor_info.provider_ids.get("Tmdb") or ""))
+                )
+            if wiki_url is not None:
+                result, detail_msg = await get_detail(wiki_url, msg, actor_info)
+                _raise_if_stop_requested()
+                if result:  # 成功
+                    wiki_found = 1
+                    # 服务器本来就有简介时, 只有当维基条目确认是 AV 从业者才替换。
+                    # 同名条目里混着导演/声优, 直接覆盖会把别人的人生经历写到演员头上
+                    # (实测「森川圭」被 1964 年的同名电影导演顶替)。
+                    if server_overview and not actor_info.wiki_av_confirmed:
+                        actor_info.overview = server_overview
+                        actor_info.taglines = server_taglines
+                        wiki_found = 0
+                        logs.append(f"{actor_name}: 维基命中的是同类同名条目，已保留原有简介")
+                elif detail_msg:
+                    logs.append(detail_msg)
+            # db
+            if manager.config.use_database:
+                if "数据库补全" in server_overview and EmbyAction.ACTOR_INFO_MISS in emby_on:  # 已有数据库信息
+                    db_exist = 0
+                    logs.append(f"{actor_name}: 已有数据库信息")
+                else:
+                    db_exist, msg = ActressDB.update_actor_info_from_db(actor_info)
+                    logs.append(msg)
+
+        tmdb_data, tmdb_msg = None, ""
+        if tmdb_task is not None:
+            tmdb_data, tmdb_msg = await tmdb_task
+            _raise_if_stop_requested()
+        # TMDb 只补维基和本地数据库未提供的字段，不覆盖已有资料。
+        if tmdb_data:
+            tmdb_messages = merge_tmdb_actor_data(actor_info, tmdb_data)
+            tmdb_profile_path = get_tmdb_profile_path(tmdb_data)
+            # 服务器已有头像时 TMDb 头像用不上, 不因为"只拿到头像"就去重写一遍演员资料
+            tmdb_found = int(bool(tmdb_messages or (tmdb_profile_path and not has_image)))
+            if tmdb_messages:
+                logs.append("TMDb: " + "、".join(tmdb_messages))
+            elif tmdb_found:
+                logs.append("TMDb: 已匹配演员，待补头像")
+        elif tmdb_msg:
+            logs.append(tmdb_msg)
+
         # summary
-        summary = "\n    " + "\n".join(logs) if logs else ""
-        if db_exist or wiki_found:
+        update_flag = wiki_found | (int(bool(db_exist)) << 1) | (tmdb_found << 2)
+        if update_flag:
             headers = _build_jellyfin_headers() if _is_jellyfin_server() else None
             async with manager.acquire_computed() as computed:
                 res, error = await computed.async_client.post_text(
                     update_url, json_data=actor_info.dump(), headers=headers, use_proxy=False
                 )
             _raise_if_stop_requested()
-            if res is not None:
-                return (
-                    wiki_found + (db_exist << 1),
-                    f"✅ {actor_name} 更新成功.{summary}\n主页: {actor_homepage}",
-                )
-            else:
+            if res is None:
+                summary = _render_actor_logs(logs)
                 return 0, f"❌ {actor_name} 更新失败: {error}{summary}"
-        else:
-            return 0, f"❌ {actor_name}: 未检索到演员信息！跳过！"
+
+        # TMDb 人物头像是演员肖像；仅在服务器没有主头像时使用，图片通过 Emby/Jellyfin
+        # 的主头像接口上传，客户端会像显示其他演员头像一样显示，不写入 TMDb 海报或背景图。
+        if tmdb_profile_path and not has_image:
+            _, _, pic_url, _, _, _ = _generate_server_url(actor)
+            uploaded, photo_msg = await _upload_tmdb_profile_photo(tmdb_profile_path, pic_url)
+            _raise_if_stop_requested()
+            if uploaded:
+                photo_uploaded = 1
+                logs.append("TMDb 演员头像已上传")
+            else:
+                logs.append(f"TMDb 演员头像未上传: {photo_msg}")
+
+        if update_flag or photo_uploaded:
+            update_flag |= photo_uploaded << 3
+            summary = _render_actor_logs(logs)
+            return update_flag, f"✅ {actor_name} 更新成功.{summary}\n主页: {actor_homepage}"
+        if skip_info:
+            summary = _render_actor_logs(logs)
+            return 0, f"✅ {actor_name}: Emby/Jellyfin 已有演员信息！跳过！{summary}"
+        summary = _render_actor_logs(logs)
+        return 0, f"❌ {actor_name}: 未检索到演员信息！跳过！{summary}"
 
     except ActorTaskStopped:
         raise
     except Exception:
         return 0, f"❌ {actor_name} 未知异常:\n    {traceback.format_exc()}"
+
+
+def _render_actor_logs(logs: list[str]) -> str:
+    """把多行日志统一缩进, 避免维基那段带换行的文本破坏「✅ 演员 更新成功」的对齐。"""
+    lines = [line for log in logs for line in str(log).splitlines() if line.strip()]
+    if not lines:
+        return ""
+    return "\n" + "\n".join(f"    {line}" for line in lines)
+
+
+async def _upload_tmdb_profile_photo(profile_path: str, upload_url: str) -> tuple[bool, str]:
+    """下载并验证 TMDb 演员肖像，再复用现有 Emby/Jellyfin 头像上传逻辑。"""
+    if not re.fullmatch(r"/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp)", profile_path, re.IGNORECASE):
+        return False, "TMDb 返回了无效头像路径"
+    image_url = f"https://image.tmdb.org/t/p/w500{profile_path}"
+    async with manager.acquire_computed() as computed:
+        content, error = await computed.async_client.get_content(image_url, retry_count=3)
+    if not content:
+        return False, error or "头像下载失败"
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="mdcx-tmdb-actor-") as temp_dir:
+            image_path = Path(temp_dir) / "profile.jpg"
+            await asyncio.to_thread(image_path.write_bytes, content)
+            with Image.open(image_path) as image:
+                image.verify()
+            success, error = await _upload_actor_photo(upload_url, image_path, UPLOAD_FACE_MAX_SIDE)
+            return success, error
+    except Exception as e:
+        return False, f"头像图片验证或上传失败: {e}"
+
+
+def _preserve_existing_actor_fields(actor_info: EMbyActressInfo, server_data: dict) -> None:
+    """保留服务端已有字段，让维基和 TMDb 只替换其实际提供的内容。"""
+    premiere_date = str(server_data.get("PremiereDate") or "")
+    if premiere_date[:4].isdigit() and int(premiere_date[:4]) > 1900:
+        actor_info.birthday = premiere_date[:10]
+        actor_info.year = str(server_data.get("ProductionYear") or premiere_date[:4])
+    elif server_data.get("ProductionYear"):
+        actor_info.year = str(server_data["ProductionYear"])
+
+    actor_info.overview = str(server_data.get("Overview") or "")
+    actor_info.taglines = list(server_data.get("Taglines") or [])
+    actor_info.genres = list(server_data.get("Genres") or [])
+    # Emby 的演员列表把标签放在 TagItems 里(每项 {Name: ...}), 不取回来会在写回时丢掉
+    tags = server_data.get("Tags") or [
+        item.get("Name") for item in server_data.get("TagItems") or [] if isinstance(item, dict)
+    ]
+    actor_info.tags = [str(tag) for tag in tags if tag]
+    actor_info.locations = list(server_data.get("ProductionLocations") or [])
+    actor_info.provider_ids.update(server_data.get("ProviderIds") or {})
 
 
 async def show_emby_actor_list(mode: int) -> None:

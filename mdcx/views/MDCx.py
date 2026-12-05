@@ -13,6 +13,7 @@
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+from mdcx.consts import MAIN_PATH
 from mdcx.models.log_hub import CHANNEL_MAIN, CHANNEL_NET, CHANNEL_REQUEST
 from mdcx.views.log_view import LogView
 
@@ -8555,6 +8556,16 @@ class Ui_MDCx(object):
         self.label_291.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight|QtCore.Qt.AlignmentFlag.AlignTrailing|QtCore.Qt.AlignmentFlag.AlignVCenter)
         self.label_291.setObjectName("label_291")
         self.gridLayout_14.addWidget(self.label_291, 0, 0, 1, 1)
+        self.label_tmdb_api_key = QtWidgets.QLabel(parent=self.gridLayoutWidget_14)
+        self.label_tmdb_api_key.setMinimumSize(QtCore.QSize(130, 30))
+        self.label_tmdb_api_key.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight|QtCore.Qt.AlignmentFlag.AlignTrailing|QtCore.Qt.AlignmentFlag.AlignVCenter)
+        self.label_tmdb_api_key.setObjectName("label_tmdb_api_key")
+        self.gridLayout_14.addWidget(self.label_tmdb_api_key, 1, 0, 1, 1)
+        self.lineEdit_tmdb_api_key = QtWidgets.QLineEdit(parent=self.gridLayoutWidget_14)
+        self.lineEdit_tmdb_api_key.setMinimumSize(QtCore.QSize(0, 30))
+        self.lineEdit_tmdb_api_key.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+        self.lineEdit_tmdb_api_key.setObjectName("lineEdit_tmdb_api_key")
+        self.gridLayout_14.addWidget(self.lineEdit_tmdb_api_key, 1, 1, 1, 1)
         self.horizontalLayout_98 = QtWidgets.QHBoxLayout()
         self.horizontalLayout_98.setObjectName("horizontalLayout_98")
         self.label_280 = QtWidgets.QLabel(parent=self.gridLayoutWidget_14)
@@ -8607,6 +8618,18 @@ class Ui_MDCx(object):
         self.label_295.setStyleSheet("color: rgb(8, 128, 128);")
         self.label_295.setWordWrap(True)
         self.label_295.setObjectName("label_295")
+        self.label_tmdb_logo = QtWidgets.QLabel(parent=self.groupBox_64)
+        self.label_tmdb_logo.setGeometry(QtCore.QRect(550, 30, 120, 20))
+        self.label_tmdb_logo.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.label_tmdb_logo.setPixmap(
+            QtGui.QPixmap(str(MAIN_PATH / "resources" / "Img" / "tmdb_blue_short.svg")).scaled(
+                120,
+                16,
+                QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+                QtCore.Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+        self.label_tmdb_logo.setObjectName("label_tmdb_logo")
         self.frame_4 = QtWidgets.QFrame(parent=self.groupBox_64)
         self.frame_4.setGeometry(QtCore.QRect(20, 250, 661, 51))
         self.frame_4.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
@@ -11177,7 +11200,14 @@ class Ui_MDCx(object):
         self.checkBox_actor_info_translate.setText(_translate("MDCx", "不存在中文时，翻译日语为中文"))
         self.label_106.setText(_translate("MDCx", "不勾选则无中文时使用日语"))
         self.pushButton_add_actor_info.setText(_translate("MDCx", "开始补全"))
-        self.label_295.setText(_translate("MDCx", "使用维基百科补全 Emby/Jellyfin 演员信息，包括：演员介绍、资料、简历、生平、Imdb主页等。"))
+        self.label_295.setGeometry(QtCore.QRect(50, 20, 480, 41))
+        tmdb_attribution_font = self.label_295.font()
+        tmdb_attribution_font.setPointSize(8)
+        self.label_295.setFont(tmdb_attribution_font)
+        self.label_295.setText(_translate("MDCx", "This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB."))
+        self.label_tmdb_api_key.setText(_translate("MDCx", "TMDb API 密钥："))
+        self.lineEdit_tmdb_api_key.setPlaceholderText(_translate("MDCx", "可选；留空时不请求 TMDb"))
+        self.lineEdit_tmdb_api_key.setToolTip(_translate("MDCx", "可选。填写后会用 TMDb 补充缺失的演员字段；缺少头像时可上传 TMDb 演员照片。密钥以明文保存在本地配置文件中。"))
         self.radioButton_actor_info_all.setText(_translate("MDCx", "所有女优"))
         self.radioButton_actor_info_miss.setText(_translate("MDCx", "仅缺少信息的女优"))
         self.label_299.setText(_translate("MDCx", "补全范围："))

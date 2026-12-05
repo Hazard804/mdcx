@@ -815,6 +815,7 @@ def load_config(self: "MyMAinWindow"):
         self.Ui.lineEdit_actor_db_path.setText(manager.config.info_database_path)
         # 演员数据库
         self.Ui.checkBox_actor_db.setChecked(manager.config.use_database)
+        self.Ui.lineEdit_tmdb_api_key.setText(manager.config.tmdb_api_key)
         # endregion
 
         # region mark

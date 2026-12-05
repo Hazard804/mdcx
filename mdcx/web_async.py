@@ -82,6 +82,16 @@ _DMM_COOKIE_DOMAIN = ".dmm.co.jp"
 # 主机名 -> 保护参数。只有列出的主机才会启用并发闸门与全局冷却。
 # throttle_retries 控制命中 429 后还能再尝试几次（默认 1，即共 2 次请求）。
 _HOST_THROTTLE_PROFILES: dict[str, dict[str, float | int | bool]] = {
+    # TMDb currently describes upper limits around 40 requests/second and requires clients
+    # to respect HTTP 429. Keep actor enrichment well below that ceiling and share cooldowns.
+    "api.themoviedb.org": {
+        "max_concurrency": 6,
+        "cooldown_base": 2.0,
+        "cooldown_max": 30.0,
+        "max_wait": 35.0,
+        "throttle_retries": 2,
+        "reset_on_ratelimit": False,
+    },
     "www.dmm.co.jp": {"max_concurrency": 3, "cooldown_base": 20.0, "cooldown_max": 90.0, "max_wait": 25.0},
     "www.dmm.com": {"max_concurrency": 3, "cooldown_base": 20.0, "cooldown_max": 90.0, "max_wait": 25.0},
     # ThePornDB 的 429 来自 Cloudflare 的 IP 计数窗口，常规指数退避（2~11s）会落在
@@ -1439,6 +1449,20 @@ class AsyncWebClient:
         Returns:
             tuple[Optional[Response], str]: (响应对象, 错误信息)
         """
+        sensitive_values = []
+        if isinstance(params, dict):
+            sensitive_values = [
+                str(value) for key, value in params.items() if str(key).lower() in {"api_key", "access_token"}
+            ]
+        elif isinstance(params, list):
+            sensitive_values = [str(value) for key, value in params if str(key).lower() in {"api_key", "access_token"}]
+
+        def redact_secrets(value: str) -> str:
+            for secret in sensitive_values:
+                if secret:
+                    value = value.replace(secret, "[REDACTED]")
+            return value
+
         try:
             original_url = url
             url, sanitized = self._sanitize_url(url)
@@ -1650,11 +1674,11 @@ class AsyncWebClient:
                     retry = True  # 超时错误进行重试
                     await self._record_transport_failure(error_msg, pool_key=pool_key)
                 except ConnectionError as e:
-                    error_msg = f"连接错误: {str(e)}"
+                    error_msg = redact_secrets(f"连接错误: {str(e)}")
                     retry = True  # 连接错误进行重试
                     await self._record_transport_failure(error_msg, pool_key=pool_key)
                 except RequestException as e:
-                    error_msg = f"请求异常: {str(e)} {getattr(e, 'code', '')}".strip()
+                    error_msg = redact_secrets(f"请求异常: {str(e)} {getattr(e, 'code', '')}".strip())
                     retry = True  # 请求异常进行重试
                     if throttle is not None and _is_redirect_loop_error(error_msg):
                         # 详情页与年龄确认页互相跳转时 libcurl 会耗尽跳转次数，
@@ -1667,7 +1691,7 @@ class AsyncWebClient:
                     retry = True
                     await self._record_transport_failure(error_msg, pool_key=pool_key)
                 except Exception as e:
-                    error_msg = f"curl-cffi 异常: {str(e)}"
+                    error_msg = redact_secrets(f"curl-cffi 异常: {str(e)}")
                     retry = True
                     await self._record_transport_failure(error_msg, pool_key=pool_key)
                 if not retry:
@@ -1685,7 +1709,7 @@ class AsyncWebClient:
                     await asyncio.sleep(sleep_seconds)
             return None, f"{method} {url} 失败: {error_msg}"
         except Exception as e:
-            error_msg = f"{method} {url} 未知错误:  {str(e)}"
+            error_msg = redact_secrets(f"{method} {url} 未知错误:  {str(e)}")
             self._log(f"🔴 {error_msg}")
             return None, error_msg
 

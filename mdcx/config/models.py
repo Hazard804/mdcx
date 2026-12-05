@@ -160,7 +160,7 @@ def default_field_config(language: Language = Language.UNDEFINED, translate: boo
 class Config(BaseModel):
     model_config = ConfigDict()
     # region: General Settings
-    config_version: int = Field(default=3, title="配置版本")
+    config_version: int = Field(default=4, title="配置版本")
     media_path: str = Field(default="./media", title="媒体路径")
     softlink_path: str = Field(default="softlink", title="软链接路径")
     success_output_folder: str = Field(default="JAV_output", title="成功输出目录")
@@ -595,6 +595,7 @@ class Config(BaseModel):
     )
     use_database: bool = Field(default=False, title="使用数据库")
     info_database_path: str = Field(default="", title="信息数据库路径")
+    tmdb_api_key: str = Field(default="", title="TMDb API 密钥")
     gfriends_github: HttpUrl = Field(default=HttpUrl("https://github.com/gfriends/gfriends"), title="Gfriends Github")
     actor_photo_folder: str = Field(default="", title="演员照片目录")
     actor_photo_kodi_auto: bool = Field(default=False, title="演员照片Kodi自动")

@@ -519,6 +519,7 @@ def save_config(self: "MyMAinWindow"):
     manager.config.gfriends_github = HttpUrl(gfriends_github)
     manager.config.info_database_path = self.Ui.lineEdit_actor_db_path.text()  # 信息数据库
     manager.config.use_database = self.Ui.checkBox_actor_db.isChecked()
+    manager.config.tmdb_api_key = self.Ui.lineEdit_tmdb_api_key.text().strip()
     if manager.config.use_database:
         ActressDB.init_db()
 

@@ -20,6 +20,177 @@ from ..models.emby import EMbyActressInfo
 from ..signals import signal
 from ..utils.language import is_english
 
+WIKIDATA_API = "https://www.wikidata.org/w/api.php"
+# 搜索结果里最多验证这么多个候选实体。候选描述里通常前两三个就命中，再多只是增加请求量
+CANDIDATE_LIMIT = 5
+# 出生地是 Wikidata 条目（P19），一个人名往往指向同一个都道府县条目。
+# 缓存后同一批演员只会为每个县请求一次，几百个演员通常只剩 47 次以内。
+_BIRTHPLACE_LABEL_CACHE: dict[str, str] = {}
+
+
+def _claim_datavalue(entity: dict, pid: str) -> Any:
+    """取某个属性的第一条值。缺属性时返回 None, 不再让整段外链解析一起失败。"""
+    for claim in (entity.get("claims") or {}).get(pid) or []:
+        datavalue = (claim.get("mainsnak") or {}).get("datavalue") or {}
+        if "value" in datavalue:
+            return datavalue["value"]
+    return None
+
+
+def _wikidata_birth(entity: dict) -> tuple[str, str]:
+    """返回 (YYYY-MM-DD, YYYY)。precision < 日时只给年份, 避免写入非法日期。"""
+    value = _claim_datavalue(entity, "P569")
+    if not isinstance(value, dict):
+        return "", ""
+    match = re.match(r"[+-](\d{4})-(\d{2})-(\d{2})", str(value.get("time") or ""))
+    if not match:
+        return "", ""
+    year, month, day = match.groups()
+    if year == "0000":
+        return "", ""
+    try:
+        precision = int(value.get("precision") or 11)
+    except (TypeError, ValueError):
+        precision = 11
+    if precision >= 11 and month != "00" and day != "00":
+        return f"{year}-{month}-{day}", year
+    return "", year
+
+
+def _wikidata_item_id(entity: dict, pid: str) -> str:
+    value = _claim_datavalue(entity, pid)
+    return str(value.get("id") or "") if isinstance(value, dict) else ""
+
+
+def _wikidata_height(entity: dict) -> str:
+    """P2048 身高。只接受厘米单位, 其它单位不做换算。"""
+    value = _claim_datavalue(entity, "P2048")
+    if not isinstance(value, dict):
+        return ""
+    if not str(value.get("unit") or "").endswith("Q174728"):
+        return ""
+    amount = str(value.get("amount") or "").lstrip("+")
+    try:
+        return str(int(float(amount)))
+    except (TypeError, ValueError):
+        return ""
+
+
+def _format_birthplace(label: str) -> str:
+    place = re.sub(r"^(日本国?|Japan)[·・\s]*", "", str(label or "").strip())
+    if not place or place in ("日本", "Japan"):
+        return ""
+    emby_on = manager.config.emby_on
+    if EmbyAction.ACTOR_INFO_JA in emby_on:
+        return f"日本·{place}"
+    place = place.replace("県", "县")
+    if EmbyAction.ACTOR_INFO_ZH_TW in emby_on:
+        return f"日本·{zhconv.convert(place, 'zh-hant')}"
+    if EmbyAction.ACTOR_INFO_ZH_CN in emby_on:
+        return f"日本·{zhconv.convert(place, 'zh-cn')}"
+    return f"日本·{place}"
+
+
+async def _get_birthplace_label(place_id: str) -> str:
+    if place_id in _BIRTHPLACE_LABEL_CACHE:
+        return _BIRTHPLACE_LABEL_CACHE[place_id]
+    url = f"{WIKIDATA_API}?action=wbgetentities&ids={place_id}&props=labels&languages=ja|zh|en&format=json"
+    async with manager.acquire_computed() as computed:
+        res, _error = await computed.async_client.get_json(url, headers=computed.random_headers)
+    label = ""
+    if res:
+        labels = ((res.get("entities") or {}).get(place_id) or {}).get("labels") or {}
+        for lang in ("ja", "zh", "zh-hans", "zh-cn", "en"):
+            value = (labels.get(lang) or {}).get("value")
+            if value:
+                label = str(value)
+                break
+    _BIRTHPLACE_LABEL_CACHE[place_id] = label
+    return label
+
+
+async def _apply_wikidata_claims(actor_info: EMbyActressInfo, entity: dict) -> None:
+    """用 Wikidata 结构化字段兜底 HTML 解析。
+
+    日文维基的资料表经常因为合并单元格、模板改版导致解析失败或字段缺失,
+    而同一个条目里的 P569(生日)/P19(出生地)/P2048(身高) 是机器可读的,
+    这里在解析网页之前先铺一层底, 网页解析成功时会按原逻辑覆盖。
+    """
+    birthday, year = _wikidata_birth(entity)
+    if birthday and actor_info.birthday == "0000-00-00":
+        actor_info.birthday = birthday
+        actor_info.year = year or birthday[:4]
+    elif year and actor_info.year in ("", "0000"):
+        actor_info.year = year
+
+    place_id = _wikidata_item_id(entity, "P19")
+    if place_id and (not actor_info.locations or actor_info.locations == ["日本"]):
+        location = _format_birthplace(await _get_birthplace_label(place_id))
+        if location:
+            actor_info.locations = [location]
+
+    height = _wikidata_height(entity)
+    # 启用数据库时身高由数据库标签提供, 这里再写会打出两个数值不同的「身高」
+    if height and not manager.config.use_database:
+        if not any(str(tag).startswith("身高") for tag in actor_info.tags):
+            actor_info.tags.append(f"身高: {height}")
+
+
+async def _search_wiki_candidates(actor_name: str) -> tuple[list[tuple[str, str]], str]:
+    """按名字搜索 Wikidata 候选, 返回 [(qid, 描述)]。"""
+    url = f"{WIKIDATA_API}?action=wbsearchentities&search={actor_name}&language=zh&format=json"
+    async with manager.acquire_computed() as computed:
+        res, error = await computed.async_client.get_json(url, headers=computed.random_headers)
+    if res is None:
+        return [], f"维基百科搜索结果请求失败: {error}"
+
+    search_results = res.get("search") or []
+    if not search_results:
+        return [], "维基百科暂未收录"
+
+    candidates: list[tuple[str, str]] = []
+    for each_result in search_results:
+        wiki_id = each_result.get("id")
+        if not wiki_id:
+            continue
+        description = each_result.get("description") or ""
+        # 有描述时按关键词筛掉同名导演/素人等; 无描述的先留着, 后面靠 sitelinks 判定
+        if description:
+            description_t = description.lower()
+            if not any(kw.lower() in description_t for kw in ManualConfig.ACTRESS_WIKI_KEYWORDS):
+                continue
+        candidates.append((wiki_id, description))
+        if len(candidates) >= CANDIDATE_LIMIT:
+            break
+    if not candidates:
+        return [], "未找到匹配的演员信息"
+    return candidates, ""
+
+
+async def _get_wikidata_entities(wiki_ids: list[str]) -> tuple[dict | None, str]:
+    """一次取回所有候选实体。
+
+    原来逐个请求 Special:EntityData, 每个都是 301 跳转 + 全量实体(含 400 种语言的
+    labels/aliases)。实测改成 wbgetentities 批量拉取后, 单实体 2.6s/80KB 降到 1.6s/70KB,
+    候选多时也不再线性叠加。
+    """
+    if not wiki_ids:
+        return {}, ""
+    url = (
+        f"{WIKIDATA_API}?action=wbgetentities&ids={'|'.join(wiki_ids)}"
+        # sitelinks/urls 不能省: 只取 sitelinks 时返回 site/title 而没有 url, 取不到演员页地址
+        "&props=claims|sitelinks|sitelinks/urls|descriptions&languages=ja|zh|en"
+        "&sitefilter=jawiki|zhwiki|enwiki&format=json"
+    )
+    async with manager.acquire_computed() as computed:
+        res, error = await computed.async_client.get_json(url, headers=computed.random_headers)
+    if res is None:
+        return None, error
+    entities = res.get("entities")
+    if not isinstance(entities, dict):
+        return None, "维基百科实体数据格式异常"
+    return entities, ""
+
 
 async def search_wiki(actor_info: EMbyActressInfo) -> tuple[str | None, str]:
     """
@@ -44,56 +215,22 @@ async def search_wiki(actor_info: EMbyActressInfo) -> tuple[str | None, str]:
         else:
             actor_name = zhconv.convert(actor_name, "zh-hant")
 
-        # 请求维基百科搜索页接口
-        url = f"https://www.wikidata.org/w/api.php?action=wbsearchentities&search={actor_name}&language=zh&format=json"
-        async with manager.acquire_computed() as computed:
-            res, error = await computed.async_client.get_json(url, headers=computed.random_headers)
-        if res is None:
-            return None, f"维基百科搜索结果请求失败: {error}"
+        candidates, error = await _search_wiki_candidates(actor_name)
+        if not candidates and actor_name_tw:
+            candidates, error = await _search_wiki_candidates(actor_name_tw)
+        if not candidates:
+            return None, error or "维基百科暂未收录"
 
-        search_results = res.get("search")
+        entities, error = await _get_wikidata_entities([wiki_id for wiki_id, _ in candidates])
+        if entities is None:
+            return None, f"维基百科实体请求失败: {error}"
 
-        # 搜索无结果
-        if not search_results:
-            if not actor_name_tw:
-                return None, "维基百科暂未收录"
-            url = f"https://www.wikidata.org/w/api.php?action=wbsearchentities&search={actor_name_tw}&language=zh&format=json"
-            async with manager.acquire_computed() as computed:
-                res, error = await computed.async_client.get_json(url)
-            if res is None:
-                return None, f"维基百科搜索结果请求失败: {error}"
-            search_results = res.get("search")
-            # 搜索无结果
-            if not search_results:
-                return None, "维基百科暂未收录"
-
-        for each_result in search_results:
-            description = each_result.get("description")
-
-            # 根据描述信息判断是否为女优
-            if description:
-                description_en = description
-                description_t = description.lower()
-                for each_des in ManualConfig.ACTRESS_WIKI_KEYWORDS:
-                    if each_des.lower() in description_t:
-                        break
-                else:
-                    continue
-                actor_info.taglines = [f"{description}"]
-            else:
-                description_en = ""
-
-            # 通过id请求数据，获取 wiki url
-            wiki_id = each_result.get("id")
-            url = f"https://m.wikidata.org/wiki/Special:EntityData/{wiki_id}.json"
-            async with manager.acquire_computed() as computed:
-                res, error = await computed.async_client.get_json(url, headers=computed.random_headers)
-            if res is None:
+        for wiki_id, description_en in candidates:
+            entity = entities.get(wiki_id)
+            if not isinstance(entity, dict) or entity.get("missing") is not None:
                 continue
-            # 获取详细信息并返回URL
-            url, msg = handle_search_res(res, wiki_id, actor_info, description_en)
+            url, msg = await handle_search_res(entity, wiki_id, actor_info, description_en)
             if url is None:
-                # todo log
                 continue
             return url, msg
         return None, "未找到匹配的演员信息"
@@ -144,16 +281,47 @@ async def get_detail(url: str, url_log: str, actor_info: EMbyActressInfo) -> tup
         return result, error
     except Exception as e:
         return False, f"获取维基百科详情时发生异常: {str(e)}"
+    finally:
+        # 结构化字段在网页解析之后补, 这样资料表里的生日/出生地优先, claims 只兜底
+        entity = getattr(actor_info, "wiki_entity", None)
+        if isinstance(entity, dict):
+            actor_info.wiki_entity = None
+            await _apply_wikidata_claims(actor_info, entity)
 
 
-def handle_search_res(
-    res: dict, wiki_id: str, actor_info: EMbyActressInfo, description_en: str
+def _is_av_identity(entity: dict, description_en: str) -> bool:
+    """判断维基条目是否是 AV 从业者。
+
+    同名条目里混着电影导演、声优、模特, 描述里只出现「映画監督」这类泛关键词时不能当成本人,
+    否则会把别人的简介和生日写到演员身上。Fanza/Pornhub 编号或 AV 类描述才算确认。
+    """
+    if _claim_datavalue(entity, "P9781") or _claim_datavalue(entity, "P8720"):
+        return True
+    description = str(description_en or "").lower()
+    av_keywords = (
+        "av",
+        "女优",
+        "女優",
+        "男优",
+        "男優",
+        "pornographic",
+        "adult video",
+        "adult film",
+        "成人影片",
+        "成人电影",
+        "アダルト",
+    )
+    return any(keyword in description for keyword in av_keywords)
+
+
+async def handle_search_res(
+    entity: dict, wiki_id: str, actor_info: EMbyActressInfo, description_en: str
 ) -> tuple[str | None, str]:
     # 更新 descriptions
     description_zh = ""
     description_ja = ""
     try:
-        descriptions = res["entities"][wiki_id]["descriptions"]
+        descriptions = entity.get("descriptions") or {}
         if descriptions:
             try:
                 description_zh = descriptions["zh"]["value"]
@@ -193,42 +361,32 @@ def handle_search_res(
         pass
 
     # 获取 Tmdb，Imdb，Twitter，Instagram等id
+    # 逐个属性取值: 原来把 6 个属性塞进一个 try, 只要某个 id 缺失就会中断后面的属性,
+    # 例如没有 Twitter 的演员会连带丢掉 Fanza 与 xHamster。
     url_log = ""
-    try:
-        claims = res["entities"][wiki_id]["claims"]
-    except Exception:
-        claims = None
-    if claims:
-        try:
-            tmdb_id = claims["P4985"][0]["mainsnak"]["datavalue"]["value"]
-            actor_info.provider_ids["Tmdb"] = tmdb_id
-            url_log += f"TheMovieDb: https://www.themoviedb.org/person/{tmdb_id} \n"
+    provider_claims = (
+        ("Tmdb", "P4985", "TheMovieDb: https://www.themoviedb.org/person/{} \n"),
+        ("Imdb", "P345", "IMDb: https://www.imdb.com/name/{} \n"),
+        ("Twitter", "P2002", "Twitter: https://twitter.com/{} \n"),
+        ("Instagram", "P2003", "Instagram: https://www.instagram.com/{} \n"),
+        ("Fanza", "P9781", "Fanza: https://actress.dmm.co.jp/-/detail/=/actress_id={} \n"),
+    )
+    for source, pid, template in provider_claims:
+        value = _claim_datavalue(entity, pid)
+        if not value or source in actor_info.provider_ids:
+            continue
+        value = str(value)
+        actor_info.provider_ids[source] = value
+        url_log += template.format(value)
 
-            imdb_id = claims["P345"][0]["mainsnak"]["datavalue"]["value"]
-            actor_info.provider_ids["Imdb"] = imdb_id
-            url_log += f"IMDb: https://www.imdb.com/name/{imdb_id} \n"
-
-            twitter_id = claims["P2002"][0]["mainsnak"]["datavalue"]["value"]
-            actor_info.provider_ids["Twitter"] = twitter_id
-            url_log += f"Twitter: https://twitter.com/{twitter_id} \n"
-
-            instagram_id = claims["P2003"][0]["mainsnak"]["datavalue"]["value"]
-            actor_info.provider_ids["Instagram"] = instagram_id
-            url_log += f"Instagram: https://www.instagram.com/{instagram_id} \n"
-
-            fanza_id = claims["P9781"][0]["mainsnak"]["datavalue"]["value"]
-            actor_info.provider_ids["Fanza"] = fanza_id
-            url_log += f"Fanza: https://actress.dmm.co.jp/-/detail/=/actress_id={fanza_id} \n"
-
-            xhamster_id = claims["P8720"][0]["mainsnak"]["datavalue"]["value"]
-            actor_info.provider_ids["xHamster"] = f"https://xhamster.com/pornstars/{xhamster_id}"
-            url_log += f"xHamster: https://xhamster.com/pornstars/{xhamster_id} \n"
-        except Exception:
-            pass
+    xhamster_id = _claim_datavalue(entity, "P8720")
+    if xhamster_id and "xHamster" not in actor_info.provider_ids:
+        actor_info.provider_ids["xHamster"] = f"https://xhamster.com/pornstars/{xhamster_id}"
+        url_log += f"xHamster: https://xhamster.com/pornstars/{xhamster_id} \n"
 
     # 获取 wiki url 和 description
     try:
-        sitelinks = res["entities"][wiki_id]["sitelinks"]
+        sitelinks = entity.get("sitelinks") or {}
         if sitelinks:
             jawiki = sitelinks.get("jawiki")
             zhwiki = sitelinks.get("zhwiki")
@@ -281,6 +439,12 @@ def handle_search_res(
                     actor_info.taglines = [f"{description_en}"]
 
             if url_final:
+                # 结构化字段留到页面解析之后再补(见 get_detail), 保证网页里的资料优先
+                actor_info.wiki_entity = entity
+                # 走到这里说明候选已确认命中, 描述才能安全地当成标签写入
+                if not actor_info.taglines and description_en:
+                    actor_info.taglines = [description_en]
+                actor_info.wiki_av_confirmed = _is_av_identity(entity, description_en)
                 url_unquote = urllib.parse.unquote(url_final)
                 url_log += f"Wikipedia: {url_unquote}"
                 return url_final, url_log
@@ -307,7 +471,9 @@ async def parse_detail(
         overview = _extract_introduction(actor_output)
 
         # 个人资料
-        actor_info.locations = ["日本"]
+        # 只在没有出生地时兜底成「日本」: 结构化字段或数据库已经给出具体都道府县时不能覆盖
+        if not actor_info.locations:
+            actor_info.locations = ["日本"]
         try:
             overview = _process_personal_profile(actor_output, actor_info, overview, url, ja, emby_on)
         except ValueError as e:
@@ -373,42 +539,60 @@ def _extract_introduction(actor_output: bs4.Tag) -> str:
     return overview
 
 
+def _collect_profile_pairs(table: bs4.Tag, depth: int = 0) -> list[tuple[str, str]]:
+    """把资料表展开成 (标签, 值) 列表。
+
+    资料表里常见「身高／体重」「三围」这类行, 值是一个嵌套子表格(公制/英制换算)。
+    直接取外层 td 的文本会把子表格的标签和值黏成一整串, 这里递归进子表格按行取值。
+    """
+    pairs: list[tuple[str, str]] = []
+    for row in table.find_all("tr"):
+        if row.find_parent("table") is not table:
+            continue
+        key_cell = row.find(attrs={"scope": "row"}) or row.find("th")
+        value_cells = row.find_all("td", recursive=False) or row.find_all("td")
+        if not isinstance(key_cell, bs4.Tag) or not value_cells:
+            continue
+
+        key = key_cell.get_text().strip()
+        value_cell = value_cells[0]
+        nested = value_cell.find("table") if depth < 2 else None
+        if isinstance(nested, bs4.Tag):
+            inner = _collect_profile_pairs(nested, depth + 1)
+            if inner:
+                pairs.extend(inner)
+                continue
+
+        value = value_cell.get_text("", strip=True)
+        if key and value:
+            pairs.append((key, value))
+    return pairs
+
+
 def _process_personal_profile(
     actor_output: bs4.Tag, actor_info: EMbyActressInfo, overview: str, url: str, ja: bool, emby_on: list[EmbyAction]
 ) -> str:
-    """处理个人资料表格"""
+    """处理个人资料表格。
+
+    原来靠「th[scope=row] 数量 == 无合并单元格的 td 数量」对齐, 一旦页面出现合并单元格
+    或模板改版就直接 raise ValueError, 导致整篇 wiki(简介/生日/外链)全部作废。
+    改成按 tr 行取 key/value, 缺行跳过, 页面改版只会少几个字段而不会整体失败。
+    """
     actor_profile = actor_output.find("table", class_=["infobox", "infobox vcard plainlist"])
     if not actor_profile or not isinstance(actor_profile, bs4.Tag):
         return overview
 
-    att_keys = actor_profile.find_all(attrs={"scope": "row"})
-    att_values = actor_profile.find_all("td", style="", colspan=False)
-
-    if len(att_keys) != len(att_values):
-        raise ValueError(
-            f"个人资料表格列数不匹配，可能是页面格式变更或数据不完整，列数: {len(att_keys)} - {len(att_values)}, 页面地址: {url}"
-        )
-
-    if not att_keys or not att_values:
+    pairs = _collect_profile_pairs(actor_profile)
+    if not pairs:
         return overview
 
     bday_element = actor_output.find(class_="bday")
     bday = f"({bday_element.get_text('', strip=True)})" if bday_element and isinstance(bday_element, bs4.Tag) else ""
 
     overview += "\n===== 个人资料 =====\n"
-    for i, each in enumerate(att_keys):
-        if not isinstance(each, bs4.Tag):
-            continue
-
-        info_left = each.get_text().strip()
-        info_right_element = att_values[i]
-
-        if not isinstance(info_right_element, bs4.Tag):
-            continue
-
-        info_right = info_right_element.get_text("", strip=True).replace(bday, "")
-        info = info_left + ": " + info_right
-        overview += info + "\n"
+    for info_left, raw_value in pairs:
+        info_right = raw_value.replace(bday, "")
+        overview += f"{info_left}: {info_right}\n"
 
         _process_birth_info(info_left, info_right, actor_info)
         _process_location_info(info_left, info_right, actor_info, ja, emby_on)
@@ -417,8 +601,14 @@ def _process_personal_profile(
 
 
 def _process_birth_info(info_left: str, info_right: str, actor_info: EMbyActressInfo) -> None:
-    """处理出生信息"""
+    """处理出生信息。
+
+    只在生日未知时补: 服务器/数据库已有生日时, 同名条目的生日往往是另一个人的,
+    写进去会把原来的正确值覆盖掉(实测「森川圭」被 1964 年的同名导演顶替)。
+    """
     if "出生" not in info_left and "生年" not in info_left:
+        return
+    if actor_info.birthday != "0000-00-00":
         return
 
     result = re.findall(r"(\d+)年(\d+)月(\d+)日", info_right)
@@ -437,8 +627,13 @@ def _process_birth_info(info_left: str, info_right: str, actor_info: EMbyActress
 def _process_location_info(
     info_left: str, info_right: str, actor_info: EMbyActressInfo, ja: bool, emby_on: list[EmbyAction]
 ) -> None:
-    """处理出身地信息"""
+    """处理出身地信息。
+
+    同样只补缺: 已经有具体都道府县时不再覆盖, 避免同名条目把出生地改到别处。
+    """
     if "出身地" not in info_left and "出道地点" not in info_left:
+        return
+    if actor_info.locations and actor_info.locations != ["日本"]:
         return
 
     location = re.findall(r"[^ →]+", info_right)

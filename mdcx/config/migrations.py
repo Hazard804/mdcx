@@ -3,7 +3,7 @@ from typing import Any
 
 from .enums import DownloadableFile, EmbyAction, HDPicSource, Website
 
-CURRENT_CONFIG_VERSION = 3
+CURRENT_CONFIG_VERSION = 4
 
 
 def _str_to_list(v: str | list[Any] | None, sep: str = ",", unique: bool = True) -> list[str]:
@@ -78,6 +78,12 @@ def _migrate_emby_actor_photo_options(data: dict[str, Any]) -> None:
         return
     if EmbyAction.ACTOR_PHOTO_AI_FIX.value not in {str(_enum_value(item)) for item in emby_on}:
         emby_on.append(EmbyAction.ACTOR_PHOTO_AI_FIX.value)
+
+
+def _migrate_tmdb_actor_info(data: dict[str, Any]) -> None:
+    """v4: 增加可选的 TMDb 演员信息补充 API 密钥。"""
+    api_key = data.get("tmdb_api_key", "")
+    data["tmdb_api_key"] = api_key.strip() if isinstance(api_key, str) else ""
 
 
 def _migrate_builtin_naming_templates(data: dict[str, Any]) -> None:
@@ -157,6 +163,7 @@ def migrate_config_data(data: dict[str, Any]) -> list[str]:
     data.pop("google_used", None)
     data.pop("google_exclude", None)
     _migrate_emby_actor_photo_options(data)
+    _migrate_tmdb_actor_info(data)
     _migrate_builtin_naming_templates(data)
     _migrate_removed_hd_pic_sources(data)
 

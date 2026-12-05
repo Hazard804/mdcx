@@ -255,6 +255,7 @@ class ConfigV1:
     emby_on: str = r"actor_info_zh_cn,actor_info_miss,actor_photo_net,actor_photo_miss,"
     use_database: bool = False
     info_database_path: str = r""
+    tmdb_api_key: str = r""
     gfriends_github: str = r"https://github.com/gfriends/gfriends"
     actor_photo_folder: str = r""
     actor_photo_kodi_auto: bool = False

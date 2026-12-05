@@ -224,7 +224,7 @@ def test_removed_hd_pic_sources_are_filtered_from_old_config():
     config = Config.model_validate(data)
 
     assert config.download_hd_pics == [HDPicSource.AMAZON]
-    assert config.config_version == 3
+    assert config.config_version == 4
     assert "google_used" not in data
     assert "google_exclude" not in data
 
@@ -346,7 +346,7 @@ def test_legacy_config_gets_ai_fix_switch_enabled():
     config = Config.model_validate(data)
 
     assert EmbyAction.ACTOR_PHOTO_AI_FIX in config.emby_on
-    assert config.config_version == 3
+    assert config.config_version == 4
 
 
 def test_v3_config_keeps_ai_fix_disabled_by_user():
@@ -357,3 +357,25 @@ def test_v3_config_keeps_ai_fix_disabled_by_user():
     config = Config.model_validate(data)
 
     assert EmbyAction.ACTOR_PHOTO_AI_FIX not in config.emby_on
+
+
+def test_v3_config_migrates_tmdb_key_with_empty_default():
+    data = {"config_version": 3}
+
+    Config.update(data)
+    config = Config.model_validate(data)
+
+    assert config.config_version == 4
+    assert config.tmdb_api_key == ""
+
+
+def test_tmdb_key_migration_trims_and_normalizes_invalid_values():
+    data = {"config_version": 4, "tmdb_api_key": "  test-key  "}
+
+    Config.update(data)
+    config = Config.model_validate(data)
+    assert config.tmdb_api_key == "test-key"
+
+    invalid_data = {"config_version": 4, "tmdb_api_key": 123}
+    Config.update(invalid_data)
+    assert Config.model_validate(invalid_data).tmdb_api_key == ""
