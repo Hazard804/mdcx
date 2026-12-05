@@ -15,17 +15,31 @@ from ..config.enums import EmbyAction, Language
 from ..config.manager import manager
 from ..config.models import Translator
 from ..config.resources import resources
+from ..consts import GITHUB_REPO, LOCAL_VERSION
 from ..manual import ManualConfig
 from ..models.emby import EMbyActressInfo
 from ..signals import signal
 from ..utils.language import is_english
 
 WIKIDATA_API = "https://www.wikidata.org/w/api.php"
+# Wikimedia 的 User-Agent 政策要求客户端明确标识自身并提供联系方式, 否则可能被无通知封禁,
+# 同时要求默认请求 gzip 以降低带宽。原来复用浏览器随机 UA 属于冒充浏览器, 大批量补全演员时
+# 更容易触发 UA 策略, 这里统一换成项目自己的标识。
+# 参考 https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy
+WIKIMEDIA_USER_AGENT = f"MDCx/{LOCAL_VERSION} (+https://github.com/{GITHUB_REPO})"
 # 搜索结果里最多验证这么多个候选实体。候选描述里通常前两三个就命中，再多只是增加请求量
 CANDIDATE_LIMIT = 5
 # 出生地是 Wikidata 条目（P19），一个人名往往指向同一个都道府县条目。
 # 缓存后同一批演员只会为每个县请求一次，几百个演员通常只剩 47 次以内。
 _BIRTHPLACE_LABEL_CACHE: dict[str, str] = {}
+
+
+def _wikimedia_headers(base: dict | None = None) -> dict[str, str]:
+    """在调用方请求头上覆盖可识别 UA 与 gzip, 满足 Wikimedia 的 UA / 带宽要求。"""
+    headers = dict(base or {})
+    headers["User-Agent"] = WIKIMEDIA_USER_AGENT
+    headers["Accept-Encoding"] = "gzip"
+    return headers
 
 
 def _claim_datavalue(entity: dict, pid: str) -> Any:
@@ -96,7 +110,7 @@ async def _get_birthplace_label(place_id: str) -> str:
         return _BIRTHPLACE_LABEL_CACHE[place_id]
     url = f"{WIKIDATA_API}?action=wbgetentities&ids={place_id}&props=labels&languages=ja|zh|en&format=json"
     async with manager.acquire_computed() as computed:
-        res, _error = await computed.async_client.get_json(url, headers=computed.random_headers)
+        res, _error = await computed.async_client.get_json(url, headers=_wikimedia_headers(computed.random_headers))
     label = ""
     if res:
         labels = ((res.get("entities") or {}).get(place_id) or {}).get("labels") or {}
@@ -140,7 +154,7 @@ async def _search_wiki_candidates(actor_name: str) -> tuple[list[tuple[str, str]
     """按名字搜索 Wikidata 候选, 返回 [(qid, 描述)]。"""
     url = f"{WIKIDATA_API}?action=wbsearchentities&search={actor_name}&language=zh&format=json"
     async with manager.acquire_computed() as computed:
-        res, error = await computed.async_client.get_json(url, headers=computed.random_headers)
+        res, error = await computed.async_client.get_json(url, headers=_wikimedia_headers(computed.random_headers))
     if res is None:
         return [], f"维基百科搜索结果请求失败: {error}"
 
@@ -183,7 +197,7 @@ async def _get_wikidata_entities(wiki_ids: list[str]) -> tuple[dict | None, str]
         "&sitefilter=jawiki|zhwiki|enwiki&format=json"
     )
     async with manager.acquire_computed() as computed:
-        res, error = await computed.async_client.get_json(url, headers=computed.random_headers)
+        res, error = await computed.async_client.get_json(url, headers=_wikimedia_headers(computed.random_headers))
     if res is None:
         return None, error
     entities = res.get("entities")
@@ -244,7 +258,7 @@ async def get_detail(url: str, url_log: str, actor_info: EMbyActressInfo) -> tup
         ja = "ja." in url
         emby_on = manager.config.emby_on
         async with manager.acquire_computed() as computed:
-            res, error = await computed.async_client.get_text(url, headers=computed.random_headers)
+            res, error = await computed.async_client.get_text(url, headers=_wikimedia_headers(computed.random_headers))
         if res is None:
             return False, f"维基百科演员页请求失败: {error}"
         if "noarticletext mw-content-ltr" in res:

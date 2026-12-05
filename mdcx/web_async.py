@@ -50,6 +50,30 @@ class AsyncWebLimiters:
         # 在并发刮削时几秒内就能打穿窗口，这里压到 1.5 req/s（90 次/分钟）留出余量。
         "api.theporndb.net": 1.5,
     }
+    # 站点族限速：键为主机后缀，命中后所有语言子域共用一个限速器。
+    # Wikimedia 的配额头按站点计（ja/zh/en 维基百科属于同一个站点），
+    # 若按主机各开一档，语言越多总速率越接近 n × rate，等于绕过了配额。
+    # 数值依据 https://wikitech.wikimedia.org/wiki/Robot_policy ：
+    #   · Action API 未认证：并发 1、速率 < 5 req/s
+    #   · REST API / 页面缓存接口：并发 3、速率 < 5 req/s
+    #   · 全站：总并发 < 10、平均速率 < 20 req/s
+    HOST_RATE_FAMILIES: dict[str, float] = {
+        # action=wbsearchentities / wbgetentities 都走 Action API，官方给未认证客户端 < 5 req/s
+        "wikidata.org": 3.0,
+        # 演员页走 /wiki/ 缓存接口（CDN 命中率高），官方允许 3 并发 / < 5 req/s
+        "wikipedia.org": 4.0,
+        "wikimedia.org": 3.0,
+        "mediawiki.org": 3.0,
+    }
+
+    @classmethod
+    def family_key(cls, host: str) -> str:
+        """返回主机所属的站点族后缀，未命中返回空串。"""
+        host = str(host or "").lower().strip(".")
+        for suffix in cls.HOST_RATE_FAMILIES:
+            if host == suffix or host.endswith("." + suffix):
+                return suffix
+        return ""
 
     def __init__(self):
         self.limiters: dict[str, AsyncLimiter] = {
@@ -58,9 +82,14 @@ class AsyncWebLimiters:
         }
 
     def get(self, key: str, rate: float | None = None, period: float = 1) -> AsyncLimiter:
-        """获取指定域名的限速器，未显式指定速率时使用该域名的默认速率"""
+        """获取指定域名的限速器，未显式指定速率时使用该域名(或站点族)的默认速率"""
         if rate is None:
-            rate = self.HOST_RATE_OVERRIDES.get(key, self.DEFAULT_RATE)
+            family = self.family_key(key)
+            if family:
+                rate = self.HOST_RATE_FAMILIES[family]
+                key = family
+            else:
+                rate = self.HOST_RATE_OVERRIDES.get(key, self.DEFAULT_RATE)
         return self.limiters.setdefault(key, AsyncLimiter(rate, period))
 
     def remove(self, key: str):
@@ -106,6 +135,31 @@ _HOST_THROTTLE_PROFILES: dict[str, dict[str, float | int | bool]] = {
         "throttle_retries": 2,
         # 限流由 Cloudflare 的 IP 计数窗口触发（Error 1015），重建连接池与更换
         # 浏览器指纹都不会重置该计数，只会额外付出握手成本并放大请求量
+        "reset_on_ratelimit": False,
+    },
+}
+
+# 站点族 -> 保护参数。键为主机后缀，同族的所有语言子域共用同一个闸门与冷却。
+# 演员补全会对同一 IP 连续请求 wikidata 与 wikipedia，实测并发 8 时会撞 429；
+# 按 Wikimedia 官方 Robot policy 取最严格的一档：
+#   Action API 未认证并发 1；缓存接口并发 3；全站总并发 < 10、平均速率 < 20 req/s。
+# 429 时官方会带 Retry-After，_parse_retry_after 已按该头计算冷却；
+# 这里是按 IP 计数，重建连接池/换指纹都无效，故 reset_on_ratelimit=False。
+_WIKIMEDIA_THROTTLE_PROFILES: dict[str, dict[str, float | int | bool]] = {
+    "wikidata.org": {
+        "max_concurrency": 1,
+        "cooldown_base": 5.0,
+        "cooldown_max": 60.0,
+        "max_wait": 65.0,
+        "throttle_retries": 2,
+        "reset_on_ratelimit": False,
+    },
+    "wikipedia.org": {
+        "max_concurrency": 2,
+        "cooldown_base": 5.0,
+        "cooldown_max": 60.0,
+        "max_wait": 65.0,
+        "throttle_retries": 2,
         "reset_on_ratelimit": False,
     },
 }
@@ -491,6 +545,10 @@ class AsyncWebClient:
         self.host_throttles: dict[str, _HostThrottle] = {
             host: _HostThrottle(**profile) for host, profile in _HOST_THROTTLE_PROFILES.items()
         }
+        # 站点族闸门：同族语言子域共用一份并发额度与冷却状态，不会各开一档
+        self.host_family_throttles: dict[str, _HostThrottle] = {
+            family: _HostThrottle(**profile) for family, profile in _WIKIMEDIA_THROTTLE_PROFILES.items()
+        }
         self._pool_manager = HostPoolManager(
             session_factory=self._new_curl_session,
             log_fn=self._log,
@@ -823,6 +881,14 @@ class AsyncWebClient:
             else None
         )
         return merge_headers(fingerprint_headers, site_headers, explicit_headers)
+
+    def _resolve_host_throttle(self, host: str) -> _HostThrottle | None:
+        """按主机名取保护闸门：先精确匹配，再回退到站点族（语言子域共享一份）。"""
+        throttle = self.host_throttles.get(host)
+        if throttle is not None:
+            return throttle
+        family = AsyncWebLimiters.family_key(host)
+        return self.host_family_throttles.get(family) if family else None
 
     async def _get_cf_host_lock(self, host: str) -> asyncio.Lock:
         async with self._cf_locks_guard:
@@ -1484,7 +1550,7 @@ class AsyncWebClient:
                 cf_bypass_url=self.cf_bypass_url,
             )
             limiter = self.limiters.get(u.host)
-            throttle = self.host_throttles.get(host)
+            throttle = self._resolve_host_throttle(host)
             # DMM 详情页缺少年龄确认 cookie 时会与 /age_check/ 互相跳转，
             # 默认 20 次上限会让一次请求放大成 20+ 个真实请求，直接击穿站点配额。
             request_max_redirects = _DMM_MAX_REDIRECTS if _is_dmm_host(host) else None
