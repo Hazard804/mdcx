@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from mdcx.config.enums import DownloadableFile, FixedScrapingType, HDPicSource, KeepableFile, Website
+from mdcx.config.enums import DownloadableFile, EmbyAction, FixedScrapingType, HDPicSource, KeepableFile, Website
 from mdcx.config.models import DEFAULT_FIELD_SITE_PRIORITY, Config
 from mdcx.config.resource_policy import resource_policy
 from mdcx.config.v1 import ConfigV1
@@ -224,7 +224,7 @@ def test_removed_hd_pic_sources_are_filtered_from_old_config():
     config = Config.model_validate(data)
 
     assert config.download_hd_pics == [HDPicSource.AMAZON]
-    assert config.config_version == 2
+    assert config.config_version == 3
     assert "google_used" not in data
     assert "google_exclude" not in data
 
@@ -336,3 +336,24 @@ def test_braced_naming_templates_are_migrated_to_jinja2_syntax():
 
     assert data["naming_file"] == "{{ number }}{% if studio %} [{{ studio }}]{% endif %} {{ definition }}"
     Config.model_validate(data)
+
+
+def test_legacy_config_gets_ai_fix_switch_enabled():
+    """v2 及更早的配置里没有 AI 优化开关, 迁移后应默认开启以保持原有行为。"""
+    data = {"config_version": 2, "emby_on": ["actor_photo_net", "actor_photo_miss"]}
+
+    Config.update(data)
+    config = Config.model_validate(data)
+
+    assert EmbyAction.ACTOR_PHOTO_AI_FIX in config.emby_on
+    assert config.config_version == 3
+
+
+def test_v3_config_keeps_ai_fix_disabled_by_user():
+    """已经升到 v3 的配置里没有这个值, 说明是用户主动取消勾选, 不能每次加载又加回去。"""
+    data = {"config_version": 3, "emby_on": ["actor_photo_net"]}
+
+    Config.update(data)
+    config = Config.model_validate(data)
+
+    assert EmbyAction.ACTOR_PHOTO_AI_FIX not in config.emby_on

@@ -532,7 +532,10 @@ def save_config(self: "MyMAinWindow"):
         (self.Ui.radioButton_actor_info_all, EmbyAction.ACTOR_INFO_ALL), default=EmbyAction.ACTOR_INFO_MISS
     )
     actor_photo_source = get_radio_buttons(
-        (self.Ui.radioButton_actor_photo_net, EmbyAction.ACTOR_PHOTO_NET), default=EmbyAction.ACTOR_PHOTO_LOCAL
+        (self.Ui.radioButton_actor_photo_net, EmbyAction.ACTOR_PHOTO_NET),
+        (self.Ui.radioButton_actor_photo_local, EmbyAction.ACTOR_PHOTO_LOCAL),
+        (self.Ui.radioButton_actor_photo_local_net, EmbyAction.ACTOR_PHOTO_LOCAL_NET),
+        default=EmbyAction.ACTOR_PHOTO_LOCAL,
     )
     actor_photo_mode = get_radio_buttons(
         (self.Ui.radioButton_actor_photo_all, EmbyAction.ACTOR_PHOTO_ALL), default=EmbyAction.ACTOR_PHOTO_MISS
@@ -549,6 +552,8 @@ def save_config(self: "MyMAinWindow"):
             (self.Ui.checkBox_actor_photo_ne_new, EmbyAction.GRAPHIS_NEW),
             (self.Ui.checkBox_actor_photo_auto, EmbyAction.ACTOR_PHOTO_AUTO),
             (self.Ui.checkBox_actor_pic_replace, EmbyAction.ACTOR_REPLACE),
+            (self.Ui.checkBox_actor_photo_ne_ai_fix, EmbyAction.ACTOR_PHOTO_AI_FIX),
+            (self.Ui.checkBox_actor_photo_cdn, EmbyAction.ACTOR_PHOTO_CDN),
         )
     )
 

@@ -160,7 +160,7 @@ def default_field_config(language: Language = Language.UNDEFINED, translate: boo
 class Config(BaseModel):
     model_config = ConfigDict()
     # region: General Settings
-    config_version: int = Field(default=2, title="配置版本")
+    config_version: int = Field(default=3, title="配置版本")
     media_path: str = Field(default="./media", title="媒体路径")
     softlink_path: str = Field(default="softlink", title="软链接路径")
     success_output_folder: str = Field(default="JAV_output", title="成功输出目录")
@@ -589,6 +589,7 @@ class Config(BaseModel):
             EmbyAction.GRAPHIS_NEW,
             EmbyAction.ACTOR_PHOTO_AUTO,
             EmbyAction.ACTOR_REPLACE,
+            EmbyAction.ACTOR_PHOTO_AI_FIX,
         ],
         title="Emby功能开关",
     )

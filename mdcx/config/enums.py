@@ -382,6 +382,7 @@ class EmbyAction(Enum):
     ACTOR_INFO_MISS = "actor_info_miss"
     ACTOR_PHOTO_NET = "actor_photo_net"
     ACTOR_PHOTO_LOCAL = "actor_photo_local"
+    ACTOR_PHOTO_LOCAL_NET = "actor_photo_local_net"
     ACTOR_PHOTO_ALL = "actor_photo_all"
     ACTOR_PHOTO_MISS = "actor_photo_miss"
     ACTOR_INFO_TRANSLATE = "actor_info_translate"
@@ -391,6 +392,8 @@ class EmbyAction(Enum):
     GRAPHIS_NEW = "graphis_new"
     ACTOR_PHOTO_AUTO = "actor_photo_auto"
     ACTOR_REPLACE = "actor_replace"
+    ACTOR_PHOTO_AI_FIX = "actor_photo_ai_fix"
+    ACTOR_PHOTO_CDN = "actor_photo_cdn"
 
     @classmethod
     def names(cls):
@@ -402,6 +405,7 @@ class EmbyAction(Enum):
             "Actor Info Miss",
             "Actor Photo Net",
             "Actor Photo Local",
+            "Actor Photo Local Net",
             "Actor Photo All",
             "Actor Photo Miss",
             "Actor Info Translate",
@@ -411,6 +415,8 @@ class EmbyAction(Enum):
             "Graphis New",
             "Actor Photo Auto",
             "Actor Replace",
+            "Actor Photo AI Fix",
+            "Actor Photo CDN",
         ]
 
 

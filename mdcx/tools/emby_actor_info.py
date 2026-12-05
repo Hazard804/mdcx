@@ -407,7 +407,8 @@ async def _deal_kodi_actors(gfriends_actor_data, add):
                                             if "actor_replace" not in emby_on:
                                                 success.add(each)
                                                 continue
-                                        if "https://" in net_pic_path:
+                                        # 网络库给的是 URL, 本地库给的是 Path
+                                        if isinstance(net_pic_path, str) and net_pic_path.startswith("http"):
                                             net_file_name = net_pic_path.split("/")[-1]
                                             net_file_name = re.findall(r"^[^?]+", net_file_name)[0]
                                             local_file_path = actor_folder / net_file_name

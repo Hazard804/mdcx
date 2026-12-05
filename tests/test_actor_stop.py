@@ -98,7 +98,7 @@ async def test_update_emby_actor_photo_execute_uploads_primary_and_backdrop(monk
     def fake_cut_pic(path):
         return None
 
-    async def fake_upload(url: str, path):
+    async def fake_upload(url: str, path, max_side: int = 0):
         uploads.append((url, path.name))
         return True, ""
 

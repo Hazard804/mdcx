@@ -1,5 +1,5 @@
 {
-  "config_version": 2,
+  "config_version": 3,
   "media_path": "D:\\Media\\Input",
   "softlink_path": "X:\\Media\\Softlink",
   "success_output_folder": "D:\\Media\\Input",
@@ -903,7 +903,8 @@
     "actor_info_miss",
     "actor_photo_net",
     "actor_photo_all",
-    "actor_replace"
+    "actor_replace",
+    "actor_photo_ai_fix"
   ],
   "use_database": false,
   "info_database_path": "D:/Data/MDCX/Actress.db",

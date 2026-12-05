@@ -1,7 +1,9 @@
 import base64
+from io import BytesIO
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from PIL import Image
 
 from mdcx.config.manager import manager
 from mdcx.tools import emby_actor_image
@@ -11,8 +13,7 @@ from mdcx.tools import emby_actor_image
 async def test_upload_actor_photo_uses_base64_body_for_emby(monkeypatch: pytest.MonkeyPatch, tmp_path):
     captured: dict = {}
     pic_path = tmp_path / "actor.jpg"
-    pic_bytes = b"\xff\xd8\xfftest-bytes"
-    pic_path.write_bytes(pic_bytes)
+    Image.new("RGB", (200, 300), (10, 20, 30)).save(pic_path, format="JPEG")
 
     async def fake_post_content(url: str, *, data=None, headers=None, use_proxy=True, **kwargs):
         captured["url"] = url
@@ -26,12 +27,15 @@ async def test_upload_actor_photo_uses_base64_body_for_emby(monkeypatch: pytest.
     monkeypatch.setattr(emby_actor_image.signal, "show_log_text", lambda text: None)
 
     result, error = await emby_actor_image._upload_actor_photo(
-        "http://127.0.0.1:8096/emby/Items/1/Images/Primary?api_key=test-token", pic_path
+        "http://127.0.0.1:8096/emby/Items/1/Images/Primary?api_key=test-token", pic_path, 600
     )
 
     assert result is True
     assert error == ""
-    assert captured["data"] == base64.b64encode(pic_bytes)
+    # 上传内容统一是重新编码后的 JPEG 的 base64, 尺寸在上限内保持不变
+    with Image.open(BytesIO(base64.b64decode(captured["data"]))) as image:
+        assert image.format == "JPEG"
+        assert image.size == (200, 300)
     assert captured["headers"] == {"Content-Type": "image/jpeg"}
     assert captured["use_proxy"] is False
 
@@ -76,8 +80,7 @@ async def test_get_emby_actor_list_uses_jellyfin_actor_endpoint(monkeypatch: pyt
 async def test_upload_actor_photo_uses_base64_body_for_jellyfin(monkeypatch: pytest.MonkeyPatch, tmp_path):
     captured: dict = {}
     pic_path = tmp_path / "actor.jpg"
-    pic_bytes = b"\xff\xd8\xfftest-bytes"
-    pic_path.write_bytes(pic_bytes)
+    Image.new("RGB", (200, 300), (10, 20, 30)).save(pic_path, format="JPEG")
 
     async def fake_post_content(url: str, *, data=None, headers=None, use_proxy=True, **kwargs):
         captured["url"] = url
@@ -91,11 +94,15 @@ async def test_upload_actor_photo_uses_base64_body_for_jellyfin(monkeypatch: pyt
     monkeypatch.setattr(manager.computed.async_client, "post_content", fake_post_content)
     monkeypatch.setattr(emby_actor_image.signal, "show_log_text", lambda text: None)
 
-    result, error = await emby_actor_image._upload_actor_photo("http://127.0.0.1:8096/Items/1/Images/Primary", pic_path)
+    result, error = await emby_actor_image._upload_actor_photo(
+        "http://127.0.0.1:8096/Items/1/Images/Primary", pic_path, 600
+    )
 
     assert result is True
     assert error == ""
-    assert captured["data"] == base64.b64encode(pic_bytes)
+    with Image.open(BytesIO(base64.b64decode(captured["data"]))) as image:
+        assert image.format == "JPEG"
+        assert image.size == (200, 300)
     assert captured["headers"] == {
         "Content-Type": "image/jpeg",
         "Authorization": 'MediaBrowser Token="secret-token"',

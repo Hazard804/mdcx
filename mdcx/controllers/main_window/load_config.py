@@ -772,6 +772,8 @@ def load_config(self: "MyMAinWindow"):
             (self.Ui.checkBox_actor_photo_ne_new, EmbyAction.GRAPHIS_NEW),
             (self.Ui.checkBox_actor_photo_auto, EmbyAction.ACTOR_PHOTO_AUTO),
             (self.Ui.checkBox_actor_pic_replace, EmbyAction.ACTOR_REPLACE),
+            (self.Ui.checkBox_actor_photo_ne_ai_fix, EmbyAction.ACTOR_PHOTO_AI_FIX),
+            (self.Ui.checkBox_actor_photo_cdn, EmbyAction.ACTOR_PHOTO_CDN),
         )
         # 演员信息刮削模式
         info_mode = "all" if EmbyAction.ACTOR_INFO_ALL in emby_on else "miss"
@@ -782,11 +784,17 @@ def load_config(self: "MyMAinWindow"):
             default=self.Ui.radioButton_actor_info_miss,
         )
         # 演员照片来源
-        photo_source = "local" if EmbyAction.ACTOR_PHOTO_LOCAL in emby_on else "net"
+        if EmbyAction.ACTOR_PHOTO_LOCAL_NET in emby_on:
+            photo_source = "local_net"
+        elif EmbyAction.ACTOR_PHOTO_LOCAL in emby_on:
+            photo_source = "local"
+        else:
+            photo_source = "net"
         set_radio_buttons(
             photo_source,
             (self.Ui.radioButton_actor_photo_local, "local"),
             (self.Ui.radioButton_actor_photo_net, "net"),
+            (self.Ui.radioButton_actor_photo_local_net, "local_net"),
             default=self.Ui.radioButton_actor_photo_net,
         )
         # 演员照片刮削模式
