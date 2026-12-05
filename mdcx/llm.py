@@ -383,7 +383,7 @@ class LLMClient:
                     detail = f"已接收 {len(''.join(partial))} 字"
                     if reasoning_chars:
                         detail += f", 已思考 {reasoning_chars} 字"
-                    log_fn(f"🟡 LLM 仍在输出 (已等待 {elapsed:.0f}s, {detail})")
+                    log_fn(f"⚠️ LLM 仍在输出 (已等待 {elapsed:.0f}s, {detail})")
                     next_progress_log = elapsed + self.PROGRESS_LOG_INTERVAL
         finally:
             with contextlib.suppress(Exception):
@@ -492,14 +492,14 @@ class LLMClient:
                         request_extra_body = extra_body
                         attempt -= 1
                         self._mark_thinking_unsupported(model)
-                        log_fn(f"🟡 服务端不支持关闭思考参数, 去掉后重试: {err.brief()}")
+                        log_fn(f"⚠️ 服务端不支持关闭思考参数, 去掉后重试: {err.brief()}")
                         continue
                     # 流式不支持/流式响应为空或解析失败时, 退回普通请求再试, 不消耗重试次数
                     if stream and err.should_fallback_to_non_stream:
                         stream = False
                         attempt -= 1
                         self._disable_stream(model)
-                        log_fn(f"🟡 LLM 流式请求不可用, 改用普通请求重试: {err.brief()}")
+                        log_fn(f"⚠️ LLM 流式请求不可用, 改用普通请求重试: {err.brief()}")
                         continue
                     remaining -= 1
                     if not err.retryable or remaining <= 0:

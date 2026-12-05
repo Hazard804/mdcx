@@ -410,6 +410,65 @@ async def test_call_crawlers_release_skip_invalid_and_fill_year(monkeypatch: pyt
 
 
 @pytest.mark.asyncio
+async def test_field_log_renders_field_source_table(monkeypatch: pytest.MonkeyPatch):
+    """字段来源必须是「字段 → 站点」对照表, 而不是每个字段重复一遍优先级。
+
+    历史实现按字段各输出一段, 19 个字段就重复 19 遍「优先级设置」和分隔线,
+    用户很难一眼看出「哪个字段来自哪个站点」。
+    """
+    monkeypatch.setattr(ManualConfig, "REDUCED_FIELDS", (CrawlerResultFields.RUNTIME, CrawlerResultFields.RELEASE))
+
+    provider = _FakeCrawlerProvider(
+        {
+            Website.AVBASE: _build_result(Website.AVBASE, runtime="0", release="2024-01-02"),
+            Website.JAVDB: _build_result(Website.JAVDB, runtime="55", release="2024-03-04"),
+        }
+    )
+    scraper = FileScraper(_FakeConfig(), provider)
+    task_input = CrawlerInput.empty()
+    task_input.number = "SCUTE-1354"
+
+    result = await scraper._call_crawlers(task_input, {Website.AVBASE, Website.JAVDB})
+
+    assert result is not None
+    log = result.field_log
+    # 中文字段名, 不出现英文键
+    assert "时长" in log and "发行日期" in log
+    # 每个字段只占一行, 行内带最终站点
+    runtime_line = next(line for line in log.splitlines() if "时长" in line)
+    assert Website.JAVDB.value in runtime_line
+    release_line = next(line for line in log.splitlines() if "发行日期" in line)
+    assert Website.AVBASE.value in release_line
+    # 优先级说明不再按字段重复
+    assert "优先级设置" not in log
+    # 被舍弃的候选单独成段, 并说明原因
+    assert "舍弃的候选" in log
+    assert "时长无效" in log
+
+
+@pytest.mark.asyncio
+async def test_site_log_marks_failed_site(monkeypatch: pytest.MonkeyPatch):
+    """站点行要带上耗时与成败, 用户才能判断是「站点慢」还是「站点挂了」。"""
+    monkeypatch.setattr(ManualConfig, "REDUCED_FIELDS", (CrawlerResultFields.RUNTIME,))
+
+    provider = _FakeCrawlerProvider(
+        {
+            Website.AVBASE: (None, TimeoutError("timeout")),
+            Website.JAVDB: _build_result(Website.JAVDB, runtime="55"),
+        }
+    )
+    scraper = FileScraper(_FakeConfig(), provider)
+    task_input = CrawlerInput.empty()
+    task_input.number = "SCUTE-1354"
+
+    result = await scraper._call_crawlers(task_input, {Website.AVBASE, Website.JAVDB})
+
+    assert result is not None
+    assert "javdb" in result.site_log and "✅" in result.site_log
+    assert "avbase" in result.site_log and "超时" in result.site_log
+
+
+@pytest.mark.asyncio
 async def test_call_crawlers_uses_type_field_priority(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(ManualConfig, "REDUCED_FIELDS", (CrawlerResultFields.RUNTIME,))
 

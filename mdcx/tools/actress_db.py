@@ -36,7 +36,7 @@ class ActressDB:
         else:
             s = cur.execute(f"select Name, Alias from Names where Alias like '{keyword}%'").fetchone()
             if not s:
-                return 0, f"🔴 数据库中未找到姓名: {keyword}"
+                return 0, f"❌ 数据库中未找到姓名: {keyword}"
             name, alias = s
 
         res = cur.execute(

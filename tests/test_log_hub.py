@@ -14,6 +14,7 @@ from mdcx.models.log_hub import (
     CHANNEL_MAIN,
     CHANNEL_NET,
     CHANNEL_REQUEST,
+    LEVEL_DEBUG,
     LEVEL_ERROR,
     LEVEL_INFO,
     LEVEL_SUCCESS,
@@ -96,6 +97,31 @@ class TestRingBuffer:
         records, _last, _dropped = hub.snapshot(CHANNEL_MAIN, -1)
         assert len(records[0].text) < MAX_LINE_CHARS + 40
         assert "超长内容已截断" in records[0].text
+
+    def test_default_level_downgrades_block_but_keeps_warn_error(self, hub):
+        """详情块整体降为 DEBUG, 但块内的告警与错误必须保留原级别。
+
+        单文件详情块会一次写入几十行过程信息, 靠这个规则才能让「警告以上」
+        过滤出真正的问题, 又不至于把整块内容丢掉。
+        """
+        hub.write(
+            CHANNEL_MAIN,
+            " ✅ 封面完成 (0.4s)\n    普通细节\n ⚠️ 缩略图下载失败\n ❌ 失败原因: 超时",
+            default_level=LEVEL_DEBUG,
+        )
+        records, _last, _dropped = hub.snapshot(CHANNEL_MAIN, -1)
+        assert [record.level for record in records] == [
+            LEVEL_DEBUG,
+            LEVEL_DEBUG,
+            LEVEL_WARN,
+            LEVEL_ERROR,
+        ]
+
+    def test_explicit_level_overrides_every_line(self, hub):
+        """level 是强制级别, 用于异常堆栈: 整块都必须是 ERROR。"""
+        hub.write(CHANNEL_MAIN, " ✅ 完成\n普通行", level=LEVEL_ERROR)
+        records, _last, _dropped = hub.snapshot(CHANNEL_MAIN, -1)
+        assert all(record.level == LEVEL_ERROR for record in records)
 
     def test_max_lines_evicts_oldest(self):
         hub = LogHub(max_lines=10, max_chars=10**9)

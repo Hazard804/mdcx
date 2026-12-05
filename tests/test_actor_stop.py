@@ -46,7 +46,7 @@ async def test_update_emby_actor_info_stops_and_cancels_pending_tasks(monkeypatc
     await emby_actor_info.update_emby_actor_info()
 
     assert pending_cancelled.is_set()
-    assert "⛔️ 演员信息补全已手动停止！" in logs
+    assert any("演员信息补全已手动停止" in item for item in logs)
     assert "first-done" not in logs
 
 
@@ -77,7 +77,7 @@ async def test_update_emby_actor_photo_stops_before_execute(monkeypatch: pytest.
     await emby_actor_image.update_emby_actor_photo()
 
     assert executed is False
-    assert "⛔️ 演员头像补全已手动停止！" in logs
+    assert any("演员头像补全已手动停止" in item for item in logs)
 
 
 @pytest.mark.asyncio

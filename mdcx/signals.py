@@ -8,8 +8,10 @@ from .models.log_hub import (
     CHANNEL_REQUEST,
     LEVEL_ERROR,
     current_log_number,
+    current_task_progress,
     log_hub,
 )
+from .models.log_style import milestone
 from .models.types import ShowData
 from .utils import singleton
 
@@ -57,13 +59,31 @@ class Signals(QObject):
         print(text)
         log_hub.write(CHANNEL_MAIN, text, level=LEVEL_ERROR, source=current_log_number() or None)
 
-    def show_log_text(self, text):
+    def show_log_text(self, text, default_level=None):
         """业务日志的统一入口, 显示在「刮削日志」面板。
 
-        保留原签名: 371 个调用点无需改动, 级别与来源番号由 LogHub 按行推断;
+        保留原签名: 既有调用点无需改动, 级别与来源番号由 LogHub 按行推断;
         刮削任务内优先用任务的番号上下文, 比从文本里猜更准。
+
+        ``default_level`` 用于整块写入时给「没有明确图标」的行定默认级别。
+        单文件详情块传 ``LEVEL_DEBUG``, 块内的失败行仍按 ``❌`` 判为 ERROR。
         """
-        log_hub.write(CHANNEL_MAIN, text, source=current_log_number() or None)
+        log_hub.write(CHANNEL_MAIN, text, source=current_log_number() or None, default_level=default_level)
+
+    def show_milestone(self, icon: str, stage: str, detail: str = "") -> None:
+        """输出一条任务里程碑, 形如 ``🕷 [12/50] ABP-123 抓取完成 1.2s``。
+
+        与 :meth:`show_log_text` 的区别: 自动补上「序号/总数 + 番号 + 阶段」前缀。
+        并发刮削时多个任务的行会交错, 每行自带完整上下文才读得懂, 因此里程碑
+        统一走这个入口, 不要在调用点手拼前缀。
+
+        序号与番号取自当前任务上下文 (见 :func:`mdcx.models.log_hub.set_task_progress`
+        与 :func:`mdcx.models.log_hub.set_log_number`); 不在任务内时前缀退化为空。
+        """
+        seq, total = current_task_progress()
+        number = current_log_number()
+        text = milestone(icon, seq, total, number, stage, detail)
+        log_hub.write(CHANNEL_MAIN, text, source=number or None)
 
     def show_scrape_info(self, before_info=""):
         self.scrape_info.emit(before_info)

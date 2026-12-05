@@ -20,6 +20,7 @@ from ..config.manager import manager
 from ..config.resources import resources
 from ..models.emby import EMbyActressInfo
 from ..models.flags import Flags
+from ..models.log_style import ICON_ERROR, ICON_INFO, ICON_NOTE, ICON_TIME, seconds
 from ..signals import signal
 from ..utils import get_used_time
 from ..utils.file import copy_file_async
@@ -52,22 +53,20 @@ async def creat_kodi_actors(add: bool) -> None:
     signal.change_buttons_status.emit()
     try:
         _raise_if_stop_requested()
-        signal.show_log_text(f"📂 待刮削目录: {get_movie_path_setting().movie_path}")
+        signal.show_log_text(f"📁 影片目录: {get_movie_path_setting().movie_path}")
         if add:
-            signal.show_log_text(
-                "💡 将为待刮削目录中的每个视频创建 .actors 文件夹，并补全演员图片到 .actors 文件夹中\n"
-            )
-            signal.show_log_text("👩🏻 开始补全 Kodi/Plex/Jvedio 演员头像...")
+            signal.show_log_text("ℹ️ 将为待刮削目录中的每个视频创建 .actors 文件夹，并补全演员图片到 .actors 文件夹中\n")
+            signal.show_log_text(f"{ICON_NOTE} 开始补全 Kodi/Plex/Jvedio 演员头像")
             gfriends_actor_data = await _get_gfriends_actor_data()
         else:
-            signal.show_log_text("💡 将清除该目录下的所有 .actors 文件夹...\n")
+            signal.show_log_text(f"{ICON_NOTE} 将清除该目录下的所有 .actors 文件夹")
             gfriends_actor_data = True
 
         _raise_if_stop_requested()
         if gfriends_actor_data:
             await _deal_kodi_actors(gfriends_actor_data, add)
     except ActorTaskStopped:
-        signal.show_log_text("⛔️ 演员头像补全已手动停止！")
+        signal.show_log_text(f"{ICON_ERROR} 演员头像补全已手动停止")
     finally:
         signal.reset_buttons_status.emit()
         signal.show_log_text("================================================================================")
@@ -81,7 +80,7 @@ async def update_emby_actor_info() -> None:
         _raise_if_stop_requested()
         emby_on = manager.config.emby_on
         server_name = "Emby" if "emby" == manager.config.server_type else "Jellyfin"
-        signal.show_log_text(f"👩🏻 开始补全 {server_name} 演员信息...")
+        signal.show_log_text(f"{ICON_NOTE} 开始补全 {server_name} 演员信息")
 
         actor_list = await _get_emby_actor_list()
         _raise_if_stop_requested()
@@ -91,7 +90,7 @@ async def update_emby_actor_info() -> None:
             actor_name = actor.get("Name")
             # 名字含有空格时跳过
             if re.search(r"[ .·・-]", actor_name):
-                signal.show_log_text(f"🔍 {actor_name}: 名字含有空格等分隔符，识别为非女优，跳过！")
+                signal.show_log_text(f"⏭ {actor_name}: 名字含空格等分隔符，识别为非女优，跳过")
                 continue
             task = asyncio.create_task(_process_actor_async(actor, emby_on))
             tasks.append(task)
@@ -113,7 +112,7 @@ async def update_emby_actor_info() -> None:
         )
 
         if EmbyAction.ACTOR_INFO_PHOTO in emby_on:
-            signal.show_log_text("5 秒后开始补全演员头像头像...")
+            signal.show_log_text(f"{ICON_TIME} 5 秒后开始补全演员头像")
             for _ in range(5):
                 _raise_if_stop_requested()
                 await asyncio.sleep(1)
@@ -122,7 +121,7 @@ async def update_emby_actor_info() -> None:
             await update_emby_actor_photo()
             signal.reset_buttons_status.emit()
     except ActorTaskStopped:
-        signal.show_log_text("⛔️ 演员信息补全已手动停止！")
+        signal.show_log_text(f"{ICON_ERROR} 演员信息补全已手动停止")
     finally:
         for task in tasks:
             if not task.done():
@@ -144,7 +143,7 @@ async def _process_actor_async(actor: dict, emby_on: list[EmbyAction]) -> tuple[
         res, error = await _get_actor_detail(actor)
         _raise_if_stop_requested()
         if res is None:
-            return 0, f"🔴 {actor_name}: Emby/Jellyfin 获取演员信息错误！\n    错误信息: {error}"
+            return 0, f"❌ {actor_name}: Emby/Jellyfin 获取演员信息错误！\n    错误信息: {error}"
 
         overview = res.get("Overview", "")
         if overview and "无维基百科信息" not in overview and EmbyAction.ACTOR_INFO_MISS in emby_on:
@@ -186,14 +185,14 @@ async def _process_actor_async(actor: dict, emby_on: list[EmbyAction]) -> tuple[
                     f"✅ {actor_name} 更新成功.{summary}\n主页: {actor_homepage}",
                 )
             else:
-                return 0, f"🔴 {actor_name} 更新失败: {error}{summary}"
+                return 0, f"❌ {actor_name} 更新失败: {error}{summary}"
         else:
-            return 0, f"🔴 {actor_name}: 未检索到演员信息！跳过！"
+            return 0, f"❌ {actor_name}: 未检索到演员信息！跳过！"
 
     except ActorTaskStopped:
         raise
     except Exception:
-        return 0, f"🔴 {actor_name} 未知异常:\n    {traceback.format_exc()}"
+        return 0, f"❌ {actor_name} 未知异常:\n    {traceback.format_exc()}"
 
 
 async def show_emby_actor_list(mode: int) -> None:
@@ -203,23 +202,23 @@ async def show_emby_actor_list(mode: int) -> None:
         _raise_if_stop_requested()
         mode += 1
         if mode == 1:
-            signal.show_log_text("🚀 开始查询所有演员列表...")
+            signal.show_log_text(f"{ICON_INFO} 开始查询所有演员列表")
         elif mode == 2:
-            signal.show_log_text("🚀 开始查询 有头像，有信息 的演员列表...")
+            signal.show_log_text(f"{ICON_INFO} 开始查询 有头像，有信息 的演员列表...")
         elif mode == 3:
-            signal.show_log_text("🚀 开始查询 没头像，有信息 的演员列表...")
+            signal.show_log_text(f"{ICON_INFO} 开始查询 没头像，有信息 的演员列表...")
         elif mode == 4:
-            signal.show_log_text("🚀 开始查询 有头像，没信息 的演员列表...")
+            signal.show_log_text(f"{ICON_INFO} 开始查询 有头像，没信息 的演员列表...")
         elif mode == 5:
-            signal.show_log_text("🚀 开始查询 没信息，没头像 的演员列表...")
+            signal.show_log_text(f"{ICON_INFO} 开始查询 没信息，没头像 的演员列表...")
         elif mode == 6:
-            signal.show_log_text("🚀 开始查询 有信息 的演员列表...")
+            signal.show_log_text(f"{ICON_INFO} 开始查询 有信息 的演员列表...")
         elif mode == 7:
-            signal.show_log_text("🚀 开始查询 没信息 的演员列表...")
+            signal.show_log_text(f"{ICON_INFO} 开始查询 没信息 的演员列表...")
         elif mode == 8:
-            signal.show_log_text("🚀 开始查询 有头像 的演员列表...")
+            signal.show_log_text(f"{ICON_INFO} 开始查询 有头像 的演员列表...")
         elif mode == 9:
-            signal.show_log_text("🚀 开始查询 没头像 的演员列表...")
+            signal.show_log_text(f"{ICON_INFO} 开始查询 没头像 的演员列表...")
 
         actor_list = await _get_emby_actor_list()
         _raise_if_stop_requested()
@@ -250,14 +249,14 @@ async def show_emby_actor_list(mode: int) -> None:
                 actor_list_temp = f"\n✅ {count}/{total} 已有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
             else:
                 fail_pic += 1
-                actor_list_temp = f"\n🔴 {count}/{total} 没有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
+                actor_list_temp = f"\n❌ {count}/{total} 没有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
 
             if mode > 7:
                 if mode == 8 and actor_imagetages:
                     actor_list_temp = f"\n✅ {succ_pic}/{total} 已有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
                     logs += actor_list_temp + "\n"
                 elif mode == 9 and not actor_imagetages:
-                    actor_list_temp = f"\n🔴 {fail_pic}/{total} 没有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
+                    actor_list_temp = f"\n❌ {fail_pic}/{total} 没有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
                     logs += actor_list_temp + "\n"
                 if count % 100 == 0 or (succ_pic + fail_pic) == total:
                     signal.show_log_text(logs)
@@ -269,7 +268,7 @@ async def show_emby_actor_list(mode: int) -> None:
                 _raise_if_stop_requested()
                 if res is None:
                     signal.show_log_text(
-                        f"\n🔴 {count}/{total} Emby/Jellyfin 获取演员信息错误！👩🏻 {actor_name} \n    错误信息: {error}"
+                        f"\n❌ {count}/{total} Emby/Jellyfin 获取演员信息错误！👩🏻 {actor_name} \n    错误信息: {error}"
                     )
                     continue
                 overview = res.get("Overview")
@@ -287,17 +286,17 @@ async def show_emby_actor_list(mode: int) -> None:
                         succ += 1
                     elif actor_imagetages:
                         signal.show_log_text(
-                            f"\n🔴 {count}/{total} 没有信息！已有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
+                            f"\n❌ {count}/{total} 没有信息！已有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
                         )
                         fail_noinfo += 1
                     elif overview:
                         signal.show_log_text(
-                            f"\n🔴 {count}/{total} 已有信息！没有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
+                            f"\n❌ {count}/{total} 已有信息！没有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
                         )
                         fail_nopic += 1
                     else:
                         signal.show_log_text(
-                            f"\n🔴 {count}/{total} 没有信息！没有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
+                            f"\n❌ {count}/{total} 没有信息！没有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
                         )
                         fail += 1
                     count += 1
@@ -309,50 +308,50 @@ async def show_emby_actor_list(mode: int) -> None:
                     succ += 1
                 elif mode == 3 and not actor_imagetages and overview:
                     signal.show_log_text(
-                        f"\n🔴 {count}/{total} 已有信息！没有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
+                        f"\n❌ {count}/{total} 已有信息！没有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
                     )
                     count += 1
                     fail_nopic += 1
                 elif mode == 4 and actor_imagetages and not overview:
                     signal.show_log_text(
-                        f"\n🔴 {count}/{total} 没有信息！已有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
+                        f"\n❌ {count}/{total} 没有信息！已有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
                     )
                     count += 1
                     fail_noinfo += 1
                 elif mode == 5 and not actor_imagetages and not overview:
                     signal.show_log_text(
-                        f"\n🔴 {count}/{total} 没有信息！没有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
+                        f"\n❌ {count}/{total} 没有信息！没有头像！ 👩🏻 {actor_name} \n{actor_homepage}"
                     )
                     count += 1
                     fail += 1
                 elif mode == 6 and overview:
-                    signal.show_log_text(f"\n✅ {count}/{total} 已有信息！ 👩🏻 {actor_name} \n{actor_homepage}")
+                    signal.show_log_text(f"\n✅ {count}/{total} 已有信息 {actor_name}\n{actor_homepage}")
                     count += 1
                 elif mode == 7 and not overview:
-                    signal.show_log_text(f"\n🔴 {count}/{total} 没有信息！ 👩🏻 {actor_name} \n{actor_homepage}")
+                    signal.show_log_text(f"\n❌ {count}/{total} 没有信息 {actor_name}\n{actor_homepage}")
                     count += 1
 
-        signal.show_log_text(f"\n\n🎉🎉🎉 查询完成！ 用时: {get_used_time(start_time)}秒")
+        signal.show_log_text(f"\n\n🎉 查询完成，用时 {seconds(get_used_time(start_time))}")
         if mode == 1:
             signal.show_log_text(
-                f"👩🏻 演员数量: {total} ✅ 有头像有信息: {succ} 🔴 有头像没信息: {fail_noinfo} 🔴 没头像有信息: {fail_nopic} 🔴 没头像没信息: {fail}\n"
+                f"👩🏻 演员数量: {total} ✅ 有头像有信息: {succ} ❌ 有头像没信息: {fail_noinfo} ❌ 没头像有信息: {fail_nopic} ❌ 没头像没信息: {fail}\n"
             )
         elif mode == 2:
             other = total - succ
-            signal.show_log_text(f"👩🏻 演员数量: {total} ✅ 有头像有信息: {succ} 🔴 其他: {other}\n")
+            signal.show_log_text(f"ℹ️ 演员总数 {total} · 有头像有信息 {succ} · 其他 {other}")
         elif mode == 3:
-            signal.show_log_text(f"👩🏻 演员数量: {total} 🔴 有信息没头像: {fail_nopic}\n")
+            signal.show_log_text(f"ℹ️ 演员总数 {total} · 有信息没头像 {fail_nopic}")
         elif mode == 4:
-            signal.show_log_text(f"👩🏻 演员数量: {total} 🔴 有头像没信息: {fail_noinfo}\n")
+            signal.show_log_text(f"ℹ️ 演员总数 {total} · 有头像没信息 {fail_noinfo}")
         elif mode == 5:
-            signal.show_log_text(f"👩🏻 演员数量: {total} 🔴 没信息没头像: {fail}\n")
+            signal.show_log_text(f"ℹ️ 演员总数 {total} · 没信息没头像 {fail}")
         elif mode == 6 or mode == 7:
-            signal.show_log_text(f"👩🏻 演员数量: {total} ✅ 已有信息: {succ_info} 🔴 没有信息: {fail_info}\n")
+            signal.show_log_text(f"ℹ️ 演员总数 {total} · 已有信息 {succ_info} · 没有信息 {fail_info}")
         else:
-            signal.show_log_text(f"👩🏻 演员数量: {total} ✅ 已有头像: {succ_pic} 🔴 没有头像: {fail_pic}\n")
+            signal.show_log_text(f"ℹ️ 演员总数 {total} · 已有头像 {succ_pic} · 没有头像 {fail_pic}")
         signal.show_log_text("================================================================================")
     except ActorTaskStopped:
-        signal.show_log_text("⛔️ 演员列表查询已手动停止！")
+        signal.show_log_text(f"{ICON_ERROR} 演员列表查询已手动停止")
     finally:
         signal.reset_buttons_status.emit()
 
@@ -360,7 +359,7 @@ async def show_emby_actor_list(mode: int) -> None:
 async def _deal_kodi_actors(gfriends_actor_data, add):
     vedio_path = get_movie_path_setting().movie_path
     if vedio_path == "" or not await aiofiles.os.path.isdir(vedio_path):
-        signal.show_log_text("🔴 待刮削目录不存在！任务已停止！")
+        signal.show_log_text(f"{ICON_ERROR} 影片目录不存在，任务已停止")
         return False
     else:
         actor_folder = resources.u("actor")
@@ -380,7 +379,7 @@ async def _deal_kodi_actors(gfriends_actor_data, add):
                     if each_dir == ".actors":
                         kodi_actor_folder = os.path.join(root, each_dir)
                         await asyncio.to_thread(shutil.rmtree, kodi_actor_folder, ignore_errors=True)
-                        signal.show_log_text(f"✅ 头像文件夹已清理！{kodi_actor_folder}")
+                        signal.show_log_text(f"✅ 头像文件夹已清理 {kodi_actor_folder}")
                         actor_clear.add(kodi_actor_folder)
                 continue
             for file in files:
@@ -417,7 +416,7 @@ async def _deal_kodi_actors(gfriends_actor_data, add):
                                                     net_pic_path, local_file_path, actor_folder
                                                 ):
                                                     signal.show_log_text(
-                                                        f"🔴 {actor_name} 头像下载失败！{net_pic_path}"
+                                                        f"❌ {actor_name} 头像下载失败！{net_pic_path}"
                                                     )
                                                     failed.add(each)
                                                     download_failed.add(each)
@@ -427,11 +426,11 @@ async def _deal_kodi_actors(gfriends_actor_data, add):
                                         if not await aiofiles.os.path.isdir(vedio_actor_folder):
                                             await aiofiles.os.mkdir(vedio_actor_folder)
                                         await copy_file_async(local_file_path, vedio_actor_path)
-                                        signal.show_log_text(f"✅ {actor_name} 头像已创建！ {vedio_actor_path}")
+                                        signal.show_log_text(f"✅ {actor_name} 头像已创建 {vedio_actor_path}")
                                         success.add(each)
                                         break
                             else:
-                                signal.show_log_text(f"🔴 {each} 没有头像资源！")
+                                signal.show_log_text(f"❌ {each} 没有头像资源")
                                 failed.add(each)
                                 no_pic.add(each)
                     except Exception:

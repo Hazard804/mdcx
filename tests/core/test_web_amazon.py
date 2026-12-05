@@ -429,7 +429,7 @@ def test_cut_thumb_to_poster_uses_concise_face_crop_log(monkeypatch: pytest.Monk
 
     def fake_face_crop(image, crop_width, log_fn=None):
         if log_fn:
-            log_fn("\n 🖼 Poster裁剪: 人脸裁剪命中，使用 thumb face")
+            log_fn("\n 🖼 封面裁剪: 人脸裁剪命中，使用 thumb face")
         return 120
 
     monkeypatch.setattr("mdcx.core.image.get_face_crop_left", fake_face_crop)
@@ -2355,8 +2355,8 @@ async def test_try_get_amazon_barcode_from_covers_logs_missing_detector(monkeypa
     LogBuffer.clear_task()
 
     assert barcode == ""
-    assert "Amazon条码快路径：开始扫描封面条码" in logs
-    assert "Amazon条码快路径跳过：当前环境缺少扫码依赖 opencv-contrib-python-headless" in logs
+    assert "Amazon 条码快路径：开始扫描封面条码" in logs
+    assert "Amazon 条码快路径跳过：当前环境缺少扫码依赖 opencv-contrib-python-headless" in logs
 
 
 @pytest.mark.asyncio
@@ -2475,7 +2475,7 @@ async def test_get_big_pic_by_amazon_logs_barcode_skip_before_title_fallback(mon
 
     assert pic_url == ""
     assert queries[0] == title
-    assert "Amazon条码快路径跳过：未获取到条码，回退标题搜索" in logs
+    assert "Amazon 条码快路径跳过：未获取到条码，回退标题搜索" in logs
 
 
 @pytest.mark.asyncio

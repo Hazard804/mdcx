@@ -14,6 +14,7 @@ from ..config.resource_policy import resource_policy
 from ..gen.field_enums import CrawlerResultFields
 from ..manual import ManualConfig
 from ..models.log_buffer import LogBuffer
+from ..models.log_style import seconds
 from ..models.types import CrawlersResult, FileInfo, OtherInfo
 from ..number import get_number_letters
 from ..signals import signal
@@ -80,7 +81,7 @@ async def write_nfo(file_info: FileInfo, data: CrawlersResult, nfo_file: Path, o
                 await delete_file_async(nfo_file)
             return True
 
-        LogBuffer.log().write(f"\n 🍀 Nfo done! (old)({get_used_time(start_time)}s)")
+        LogBuffer.log().write(f"\n ✅ NFO 完成 沿用本地  {seconds(get_used_time(start_time))}")
         return True
 
     if manager.config.main_mode == 3 or manager.config.main_mode == 4:
@@ -392,11 +393,11 @@ async def write_nfo(file_info: FileInfo, data: CrawlersResult, nfo_file: Path, o
 
         async with aiofiles.open(nfo_file, "w", encoding="UTF-8") as f:
             await f.write(code.getvalue())
-            LogBuffer.log().write(f"\n 🍀 Nfo done! (new)({get_used_time(start_time)}s)")
+            LogBuffer.log().write(f"\n ✅ NFO 完成 新增  {seconds(get_used_time(start_time))}")
             return True
 
     except Exception as e:
-        LogBuffer.log().write(f"\n 🔴 Nfo failed! \n     {str(e)}")
+        LogBuffer.log().write(f"\n ❌ NFO 写入失败 \n     {str(e)}")
         signal.show_traceback_log(traceback.format_exc())
         return False
 
@@ -591,5 +592,5 @@ async def get_nfo_data(file_path: Path, movie_number: str) -> tuple[CrawlersResu
     info.poster_path = poster_path
     info.thumb_path = thumb_path
     info.fanart_path = fanart_path
-    LogBuffer.log().write(f"\n 📄 [NFO] {local_nfo_name}")
+    LogBuffer.log().write(f"\n 📄 NFO {local_nfo_name}")
     return json_data, info

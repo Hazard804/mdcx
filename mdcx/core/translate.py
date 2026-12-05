@@ -14,6 +14,7 @@ from ..config.manager import manager
 from ..config.resources import resources
 from ..gen.field_enums import CrawlerResultFields
 from ..models.log_buffer import LogBuffer
+from ..models.log_style import seconds
 from ..models.types import CrawlersResult
 from ..number import get_number_letters
 from ..utils import clean_list, get_used_time
@@ -211,10 +212,10 @@ async def translate_actor(res: CrawlersResult):
                 res.all_actors = actor_list
 
                 LogBuffer.log().write(
-                    f"\n 👩🏻 Av-wiki done! Actor's real Japanese name is '{temp_actor}' ({get_used_time(start_time)}s)"
+                    f"\n 👩🏻 Av-wiki done! Actor's real Japanese name is '{temp_actor}' {seconds(get_used_time(start_time))}"
                 )
             else:
-                LogBuffer.log().write(f"\n 🔴 Av-wiki failed! {temp_actor} ({get_used_time(start_time)}s)")
+                LogBuffer.log().write(f"\n ❌ Av-wiki 查询失败 {temp_actor} {seconds(get_used_time(start_time))}")
 
     # 如果不映射，返回
     if not manager.config.get_field_config(CrawlerResultFields.ACTORS).translate:
@@ -290,7 +291,7 @@ async def translate_title_outline(json_data: CrawlersResult, cd_part: str, movie
         random.shuffle(translate_by_list)
         for each in translate_by_list:
             if skip_reason := get_translator_skip_reason(each):
-                LogBuffer.log().write(f"\n 🟡 Translation skipped!({each.capitalize()}) {skip_reason}")
+                LogBuffer.log().write(f"\n ⏭ 翻译跳过 ({each}) {skip_reason}")
                 continue
             result = await translate_with_engine(
                 each,
@@ -307,23 +308,19 @@ async def translate_title_outline(json_data: CrawlersResult, cd_part: str, movie
                 outline_translation_applied = True
             if not (result.translated_title or result.translated_outline):
                 # 只有两个字段都没拿到有效翻译才算该引擎失败, 换下一个引擎继续尝试
-                LogBuffer.log().write(
-                    f"\n 🔴 Translation failed!({each.capitalize()})({get_used_time(start_time)}s) Error: {result.error}"
-                )
+                LogBuffer.log().write(f"\n ❌ 翻译失败 ({each}) ({seconds(get_used_time(start_time))}) {result.error}")
                 continue
             if result.title_error or result.outline_error:
                 # 单字段失败时保留已成功的部分, 仅提示另一个字段的失败原因
                 detail = result.title_error or result.outline_error
-                LogBuffer.log().write(f"\n 🟡 Translation partially failed!({each.capitalize()}) {detail}")
-            LogBuffer.log().write(f"\n 🍀 Translation done!({each.capitalize()})({get_used_time(start_time)}s)")
+                LogBuffer.log().write(f"\n ⚠️ 翻译部分失败 ({each}) {detail}")
+            LogBuffer.log().write(f"\n ✅ 翻译完成 ({each}) ({seconds(get_used_time(start_time))})")
             if result.translated_outline:
                 # 简介来源只在简介真正翻译成功时记录, 避免 NFO 里对未翻译的简介标注翻译来源
                 json_data.outline_from = each
             break
         else:
-            LogBuffer.log().write(
-                f"\n 🔴 Translation failed! {translate_by} 均失败或不可用！({get_used_time(start_time)}s)"
-            )
+            LogBuffer.log().write(f"\n ❌ 翻译失败: {translate_by} 均不可用 ({seconds(get_used_time(start_time))})")
 
     # 简繁转换
     if title_language == "zh_cn" and (not trans_title or title_translation_applied or not (title_is_jp or title_is_en)):

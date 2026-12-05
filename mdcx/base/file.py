@@ -20,6 +20,7 @@ from ..config.resources import resources
 from ..models.enums import FileMode
 from ..models.flags import Flags
 from ..models.log_buffer import LogBuffer
+from ..models.log_style import ICON_NOTE, brief, seconds
 from ..signals import signal
 from ..utils import executor, get_current_time, get_used_time
 from ..utils.file import copy_file_async, copy_file_sync, delete_file_async, delete_file_sync, move_file_async
@@ -113,7 +114,7 @@ async def move_other_file(number: str, folder_old_path: Path, folder_new_path: P
                 and not await aiofiles.os.path.exists(old_file_new_path)
             ):
                 await move_file_async(old_file_old_path, old_file_new_path)
-                LogBuffer.log().write(f"\n 🍀 Move {old_file} done!")
+                LogBuffer.log().write(f"\n ✅ 移动完成 {old_file}")
 
 
 async def copy_trailer_to_theme_videos(folder_new_path: Path, naming_rule: str) -> None:
@@ -137,7 +138,7 @@ async def copy_trailer_to_theme_videos(folder_new_path: Path, naming_rule: str) 
 
     # 保留主题视频并存在时返回
     if theme_videos_policy.should_keep and await aiofiles.os.path.exists(theme_videos_folder_path):
-        LogBuffer.log().write(f"\n 🍀 Theme video done! (old)({get_used_time(start_time)}s) ")
+        LogBuffer.log().write(f"\n ✅ 主题视频完成 沿用本地 {seconds(get_used_time(start_time))}")
         return
 
     # 不下载主题视频时返回
@@ -161,7 +162,7 @@ async def copy_trailer_to_theme_videos(folder_new_path: Path, naming_rule: str) 
     if await aiofiles.os.path.exists(theme_videos_new_path):
         await delete_file_async(theme_videos_new_path)
     await copy_file_async(trailer_file_path, theme_videos_new_path)
-    LogBuffer.log().write("\n 🍀 Theme video done! (copy trailer)")
+    LogBuffer.log().write("\n ✅ 主题视频完成 （复制预告片）")
 
     # 不下载并且不保留预告片时，删除预告片
     trailer_policy = resource_policy(
@@ -174,7 +175,7 @@ async def copy_trailer_to_theme_videos(folder_new_path: Path, naming_rule: str) 
         await delete_file_async(trailer_file_path)
         if trailer_name and trailer_folder:
             shutil.rmtree(trailer_folder, ignore_errors=True)
-        LogBuffer.log().write("\n 🍀 Trailer delete done!")
+        LogBuffer.log().write("\n ✅ 预告片已删除")
 
 
 async def pic_some_deal(number: str, thumb_final_path: Path, fanart_final_path: Path) -> None:
@@ -195,7 +196,7 @@ async def pic_some_deal(number: str, thumb_final_path: Path, fanart_final_path: 
             Flags.file_done_dic[number].update(thumb=None)
         if await aiofiles.os.path.exists(thumb_final_path):
             await delete_file_async(thumb_final_path)
-            LogBuffer.log().write("\n 🍀 Thumb delete done!")
+            LogBuffer.log().write("\n ✅ 缩略图已删除")
 
 
 async def save_success_list(old_path: Path | None = None, new_path: Path | None = None) -> None:
@@ -220,7 +221,7 @@ async def save_success_list(old_path: Path | None = None, new_path: Path | None 
                     await f.writelines(_path_lines_for_write(success_list_snapshot, "成功列表"))
                 await _replace_success_file_with_retry(success_tmp_path, success_path)
         except Exception as e:
-            signal.show_log_text(f"  Save success list Error {str(e)}\n {traceback.format_exc()}")
+            signal.show_log_text(f" ❌ 保存成功列表失败: {brief(e)}\n {traceback.format_exc()}")
         finally:
             if success_tmp_path:
                 await _cleanup_success_tmp_file(success_tmp_path)
@@ -235,7 +236,7 @@ def save_remain_list() -> None:
                 f.writelines(_path_lines_for_write(Flags.remain_list, "剩余任务列表"))
                 Flags.can_save_remain = False
         except Exception as e:
-            signal.show_log_text(f"save remain list error: {str(e)}\n {traceback.format_exc()}")
+            signal.show_log_text(f" ❌ 保存剩余列表失败: {brief(e)}\n {traceback.format_exc()}")
 
 
 async def _clean_empty_fodlers(path: Path, file_mode: FileMode) -> None:
@@ -243,7 +244,7 @@ async def _clean_empty_fodlers(path: Path, file_mode: FileMode) -> None:
     if not manager.config.del_empty_folder or file_mode == FileMode.Again:
         return
     signal.set_label_file_path.emit("🗑 正在清理空文件夹，请等待...")
-    signal.show_log_text(" ⏳ Cleaning empty folders...")
+    signal.show_log_text(" ⏳ 正在清理空文件夹…")
 
     if NoEscape.FOLDER in manager.config.no_escape:
         ignore_dirs = []
@@ -251,8 +252,7 @@ async def _clean_empty_fodlers(path: Path, file_mode: FileMode) -> None:
         ignore_dirs = get_movie_path_setting(movie_path_override=path).ignore_dirs
 
     if not await aiofiles.os.path.exists(path):
-        signal.show_log_text(f" 🍀 Clean done!({get_used_time(start_time)}s)")
-        signal.show_log_text("=" * 80)
+        signal.show_log_text(f" ✅ 空文件夹清理完成 ({seconds(get_used_time(start_time))})")
         return
 
     def task():
@@ -277,24 +277,23 @@ async def _clean_empty_fodlers(path: Path, file_mode: FileMode) -> None:
             try:
                 if not os.listdir(folder):
                     os.rmdir(folder)
-                    signal.show_log_text(f" 🗑 Clean empty folder: {folder}")
+                    signal.show_log_text(f" 🗑 删除空文件夹: {folder}")
             except Exception as e:
                 signal.show_traceback_log(traceback.format_exc())
-                signal.show_log_text(f" 🔴 Delete empty folder error: {str(e)}")
+                signal.show_log_text(f" ❌ 删除空文件夹失败: {brief(e)}")
 
     await asyncio.to_thread(task)
-    signal.show_log_text(f" 🍀 Clean done!({get_used_time(start_time)}s)")
-    signal.show_log_text("=" * 80)
+    signal.show_log_text(f" ✅ 空文件夹清理完成 ({seconds(get_used_time(start_time))})")
 
 
 async def check_and_clean_files() -> None:
     signal.change_buttons_status.emit()
     start_time = time.time()
     movie_paths = get_movie_path_setting().movie_paths
-    signal.show_log_text("🍯 🍯 🍯 NOTE: START CHECKING AND CLEAN FILE NOW!!!")
-    signal.show_log_text(f"\n ⏰ Start time: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}")
+    signal.show_log_text(f"{ICON_NOTE} 开始检查并清理文件")
+    signal.show_log_text(f" ⏱ 开始时间: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}")
     signal.show_log_text(
-        f" 🖥 Movie path: {';'.join(str(path) for path in movie_paths)} \n ⏳ Checking all videos and cleaning, Please wait..."
+        f" 📁 影片目录: {'; '.join(str(path) for path in movie_paths)}\n ⏳ 正在检查并清理所有视频，请稍候…"
     )
     total = 0
     succ = 0
@@ -302,7 +301,7 @@ async def check_and_clean_files() -> None:
     # 只有主界面点击会运行此函数, 因此此 walk 无需后台执行
     for movie_path in movie_paths:
         if not Path(movie_path).exists():
-            signal.show_log_text(f" 🔴 Movie folder does not exist: {movie_path}")
+            signal.show_log_text(f" ❌ 影片目录不存在: {movie_path}")
             continue
         for root, dirs, files in Path(movie_path).walk(top_down=True):
             for f in files:
@@ -314,19 +313,17 @@ async def check_and_clean_files() -> None:
                     result, error_info = delete_file_sync(path)
                     if result:
                         succ += 1
-                        signal.show_log_text(f" 🗑 Clean: {str(path)} ")
+                        signal.show_log_text(f" 🗑 清理: {path}")
                     else:
                         fail += 1
-                        signal.show_log_text(f" 🗑 Clean error: {error_info} ")
-    signal.show_log_text(f" 🍀 Clean done!({get_used_time(start_time)}s)")
-    signal.show_log_text("================================================================================")
+                        signal.show_log_text(f" ❌ 清理失败: {path}\n    {brief(error_info)}")
+    signal.show_log_text(
+        f" ✅ 文件清理完成 ({seconds(get_used_time(start_time))}) 共 {total} · 成功 {succ} · 失败 {fail}"
+    )
     for movie_path in movie_paths:
         await _clean_empty_fodlers(movie_path, FileMode.Default)
     signal.set_label_file_path.emit("🗑 清理完成！")
-    signal.show_log_text(
-        f" 🎉🎉🎉 All finished!!!({get_used_time(start_time)}s) Total {total} , Success {succ} , Failed {fail} "
-    )
-    signal.show_log_text("================================================================================")
+    signal.show_log_text(f" 🎉 全部清理完成 ({seconds(get_used_time(start_time))})")
     signal.reset_buttons_status.emit()
 
 
@@ -347,7 +344,7 @@ async def movie_lists(ignore_dirs: list[Path], media_type: list[str], movie_path
     skip_list = ["skip", ".skip", ".ignore"]
     not_skip_success = NoEscape.SKIP_SUCCESS_FILE not in manager.config.no_escape
 
-    signal.show_log_text("🔎 遍历待刮削目录....")
+    signal.show_log_text(" 🔎 正在遍历待刮削目录…")
 
     def task():
         i = 100
@@ -381,9 +378,9 @@ async def movie_lists(ignore_dirs: list[Path], media_type: list[str], movie_path
                     if CleanAction.AUTO_CLEAN in manager.config.clean_enable and need_clean(path, f, file_ext):
                         result, error_info = delete_file_sync(path)
                         if result:
-                            signal.show_log_text(f" 🗑 Clean: {path} ")
+                            signal.show_log_text(f" 🗑 清理: {path}")
                         else:
-                            signal.show_log_text(f" 🗑 Clean error: {error_info} ")
+                            signal.show_log_text(f" ❌ 清理失败: {path}\n    {brief(error_info)}")
                         continue
 
                     # 添加文件
@@ -395,9 +392,9 @@ async def movie_lists(ignore_dirs: list[Path], media_type: list[str], movie_path
                             if NoEscape.CHECK_SYMLINK in manager.config.no_escape and not os.path.exists(real_path):
                                 result, error_info = delete_file_sync(path)
                                 if result:
-                                    signal.show_log_text(f" 🗑 Clean dead link: {path} ")
+                                    signal.show_log_text(f" 🗑 清理失效链接: {path}")
                                 else:
-                                    signal.show_log_text(f" 🗑 Clean dead link error: {error_info} ")
+                                    signal.show_log_text(f" ❌ 清理失效链接失败: {error_info}")
                                 continue
                             if real_path in temp_total:
                                 skip_repeat_softlink += 1
@@ -420,9 +417,8 @@ async def movie_lists(ignore_dirs: list[Path], media_type: list[str], movie_path
         if found_count >= i:
             i = found_count + 100
             signal.show_log_text(
-                f"    {get_current_time()} Found ({found_count})! "
-                f"Skip successfully scraped ({skip}) repeat softlink ({skip_repeat_softlink})! "
-                f"({get_used_time(start_time)}s)... Still searching, please wait... \u3000"
+                f"    {get_current_time()} 已发现 {found_count} 个，跳过已刮削 {skip} 个、重复软链 {skip_repeat_softlink} 个 "
+                f"({seconds(get_used_time(start_time))})… 仍在扫描，请稍候 \u3000"
             )
         return total, skip, skip_repeat_softlink
 
@@ -430,9 +426,8 @@ async def movie_lists(ignore_dirs: list[Path], media_type: list[str], movie_path
 
     total.sort()
     signal.show_log_text(
-        f"    Done!!! Found ({len(total)})! "
-        f"Skip successfully scraped ({skip}) repeat softlink ({skip_repeat_softlink})! "
-        f"({get_used_time(start_time)}s) \u3000"
+        f"    ✅ 扫描完成，共发现 {len(total)} 个，跳过已刮削 {skip} 个、重复软链 {skip_repeat_softlink} 个 "
+        f"({seconds(get_used_time(start_time))}) \u3000"
     )
     return total
 
@@ -441,10 +436,10 @@ async def get_movie_list(file_mode: FileMode, movie_path: Path, ignore_dirs: lis
     movie_list = []
     if file_mode == FileMode.Default:  # 刮削默认视频目录的文件
         if not await aiofiles.os.path.exists(movie_path):
-            signal.show_log_text("\n 🔴 Movie folder does not exist!")
+            signal.show_log_text(" ❌ 影片目录不存在")
         else:
-            signal.show_log_text(f" 🖥 Movie path: {movie_path}")
-            signal.show_log_text(" 🔎 Searching all videos, Please wait...")
+            signal.show_log_text(f" 📁 影片目录: {movie_path}")
+            signal.show_log_text(" 🔎 正在扫描所有视频，请稍候…")
             signal.set_label_file_path.emit(f"正在遍历待刮削视频目录中的所有视频，请等待...\n {movie_path}")
             if (
                 NoEscape.FOLDER in manager.config.no_escape
@@ -458,17 +453,17 @@ async def get_movie_list(file_mode: FileMode, movie_path: Path, ignore_dirs: lis
             except Exception:
                 signal.show_traceback_log(traceback.format_exc())
             count_all = len(movie_list)
-            signal.show_log_text(" 📺 Find " + str(count_all) + " movies")
+            signal.show_log_text(f" 📺 发现 {count_all} 个视频")
 
     elif file_mode == FileMode.Single:  # 刮削单文件（工具页面）
         file_path = Flags.single_file_path
         if not await aiofiles.os.path.exists(file_path):
-            signal.show_log_text(" 🔴 Movie file does not exist!")
+            signal.show_log_text(" ❌ 影片文件不存在")
         else:
             movie_list.append(file_path)  # 把文件路径添加到movie_list
-            signal.show_log_text(f" 🖥 File path: {file_path}")
+            signal.show_log_text(f" 📁 文件路径: {file_path}")
             if Flags.appoint_url:
-                signal.show_log_text(" 🌐 File url: " + Flags.appoint_url)
+                signal.show_log_text(f" 🌐 指定链接: {Flags.appoint_url}")
 
     return movie_list
 
@@ -487,11 +482,11 @@ async def newtdisk_creat_symlink(
         netdisk_path = Path(manager.config.netdisk_path)
     if not local_path:
         local_path = Path(manager.config.localdisk_path)
-    signal.show_log_text("🍯 🍯 🍯 开始创建符号链接")
+    signal.show_log_text(f"{ICON_NOTE} 开始创建符号链接")
     signal.show_log_text(f" 📁 源路径: {netdisk_path} \n 📁 目标路径：{local_path} \n")
     try:
         if not netdisk_path or not local_path:
-            signal.show_log_text(f" 🔴 网盘目录和本地目录不能为空！请重新设置！({get_used_time(start_time)}s)")
+            signal.show_log_text(f" ❌ 网盘目录和本地目录不能为空，请重新设置 ({seconds(get_used_time(start_time))})")
             signal.show_log_text("================================================================================")
             if from_tool:
                 signal.reset_buttons_status.emit()
@@ -530,47 +525,44 @@ async def newtdisk_creat_symlink(
                     net_file = root / f
                     local_file = local_dir / f
                     if local_file.is_file():
-                        signal.show_log_text(f" {total} 🟠 跳过: 已存在文件或有效的符号链接\n {net_file} ")
+                        signal.show_log_text(f" {total} ⏭ 跳过: 已存在文件或有效符号链接\n {net_file}")
                         skip_num += 1
                         continue
                     if local_file.is_symlink():
-                        signal.show_log_text(f" {total} 🔴 删除: 无效的符号链接\n {net_file} ")
+                        signal.show_log_text(f" {total} 🗑 删除: 失效的符号链接\n {net_file}")
                         local_file.unlink()
 
                     if ext in copy_exts:  # 直接复制的文件
                         if not copy_flag:
                             continue
                         copy_file_sync(net_file, local_file)
-                        signal.show_log_text(f" {total} 🍀 Copy done!\n {net_file} ")
+                        signal.show_log_text(f" {total} ✅ 复制完成\n {net_file}")
                         copy_num += 1
                         continue
                     # 不对原文件进行有效性检查以减小可能的网络 IO 开销
                     if net_file in done:
-                        signal.show_log_text(
-                            f" {total} 🟠 Link skip! Source file already linked, this file is duplicate!\n {net_file} "
-                        )
+                        signal.show_log_text(f" {total} ⏭ 跳过: 源文件已链接，此文件重复\n {net_file}")
                         skip_num += 1
                         continue
                     done.add(net_file)
 
                     try:
                         os.symlink(net_file, local_file)
-                        signal.show_log_text(f" {total} 🍀 Link done!\n {net_file} ")
+                        signal.show_log_text(f" {total} ✅ 链接完成\n {net_file}")
                         link_num += 1
                     except Exception as e:
                         print(traceback.format_exc())
                         error_info = ""
                         if "symbolic link privilege not held" in str(e):
                             error_info = "   \n没有创建权限，请尝试管理员权限！或按照教程开启用户权限： https://www.jianshu.com/p/0e307bfe8770"
-                        signal.show_log_text(f" {total} 🔴 Link failed!{error_info} \n {net_file} ")
+                        signal.show_log_text(f" {total} ❌ 链接失败{error_info}\n {net_file}")
                         signal.show_traceback_log(traceback.format_exc())
                         fail_num += 1
             return total, copy_num, link_num, skip_num, fail_num
 
         total, copy_num, link_num, skip_num, fail_num = await asyncio.to_thread(task)
         signal.show_log_text(
-            f"\n 🎉🎉🎉 All finished!!!({get_used_time(start_time)}s) Total {total} , "
-            f"Linked {link_num} , Copied {copy_num} , Skiped {skip_num} , Failed {fail_num} "
+            f"\n 🎉 链接完成 ({seconds(get_used_time(start_time))}) 共 {total} · 链接 {link_num} · 复制 {copy_num} · 跳过 {skip_num} · 失败 {fail_num}"
         )
     except Exception:
         print(traceback.format_exc())
@@ -585,7 +577,7 @@ async def move_file_to_failed_folder(failed_folder: Path, file_path: Path, folde
     # 更新模式、读取模式，不移动失败文件；不移动文件-关时，不移动； 软硬链接开时，不移动
     main_mode = manager.config.main_mode
     if main_mode == 3 or main_mode == 4 or not manager.config.failed_file_move or manager.config.soft_link != 0:
-        LogBuffer.log().write(f"\n 🙊 [Movie] {file_path}")
+        LogBuffer.log().write(f"\n  影片 {file_path}")
         return file_path
 
     # 创建failed文件夹
@@ -611,10 +603,10 @@ async def move_file_to_failed_folder(failed_folder: Path, file_path: Path, folde
         moved, move_error = await move_file_async(file_path, file_new_path)
         if not moved:
             # 移动失败时文件仍在原位置, 不能返回一个不存在的目标路径
-            LogBuffer.log().write(f"\n 🔴 移动视频文件到失败文件夹失败，保留原路径!\n    {move_error}")
+            LogBuffer.log().write(f"\n ❌ 移动视频文件到失败文件夹失败，保留原路径!\n    {move_error}")
             return file_path
-        LogBuffer.log().write("\n 🔴 Move file to the failed folder!")
-        LogBuffer.log().write(f"\n 🙊 [Movie] {file_new_path}")
+        LogBuffer.log().write("\n ❌ 移动文件到失败目录")
+        LogBuffer.log().write(f"\n  影片 {file_new_path}")
         error_info = LogBuffer.error().get()
         LogBuffer.error().clear()
         LogBuffer.error().write(error_info.replace(str(file_path), str(file_new_path)))
@@ -631,10 +623,10 @@ async def move_file_to_failed_folder(failed_folder: Path, file_path: Path, folde
                     has_trailer = True
                     await move_file_async(trailer_old_path_no_filename, trailer_new_path)
                 if has_trailer:
-                    LogBuffer.log().write("\n 🔴 Move trailer to the failed folder!")
-                    LogBuffer.log().write(f"\n 🔴 [Trailer] {trailer_new_path}")
+                    LogBuffer.log().write("\n ❌ 移动预告片到失败目录")
+                    LogBuffer.log().write(f"\n ❌ 预告片 {trailer_new_path}")
             except Exception as e:
-                LogBuffer.log().write(f"\n 🔴 Failed to move trailer to the failed folder! \n    {str(e)}")
+                LogBuffer.log().write(f"\n ❌ 移动预告片到失败目录失败 \n    {str(e)}")
 
         # 同步移动字幕
         sub_types = [".chs" + i for i in manager.config.sub_type if ".chs" not in i]
@@ -644,13 +636,13 @@ async def move_file_to_failed_folder(failed_folder: Path, file_path: Path, folde
             if await aiofiles.os.path.exists(sub_old_path) and not await aiofiles.os.path.exists(sub_new_path):
                 result, error_info = await move_file_async(sub_old_path, sub_new_path)
                 if not result:
-                    LogBuffer.log().write(f"\n 🔴 Failed to move sub to the failed folder!\n     {error_info}")
+                    LogBuffer.log().write(f"\n ❌ 移动字幕到失败目录失败\n     {error_info}")
                 else:
-                    LogBuffer.log().write("\n 💡 Move sub to the failed folder!")
-                    LogBuffer.log().write(f"\n 💡 [Sub] {sub_new_path}")
+                    LogBuffer.log().write("\n ℹ️ 移动字幕到失败目录")
+                    LogBuffer.log().write(f"\n ℹ️ 字幕 {sub_new_path}")
         return file_new_path
     except Exception as e:
-        LogBuffer.log().write(f"\n 🔴 Failed to move the file to the failed folder! \n    {str(e)}")
+        LogBuffer.log().write(f"\n ❌ 移动文件到失败目录失败 \n    {str(e)}")
         return file_path
 
 
@@ -694,7 +686,7 @@ async def move_torrent(old_dir: Path, new_dir: Path, file_name: str, number: str
         and not await aiofiles.os.path.exists(torrent_file1_new_path)
     ):
         await move_file_async(torrent_file1, torrent_file1_new_path)
-        LogBuffer.log().write("\n 🍀 Torrent done!")
+        LogBuffer.log().write("\n ✅ 种子已移动")
 
     if torrent_file2 != torrent_file1 and (
         await aiofiles.os.path.exists(torrent_file2)
@@ -702,7 +694,7 @@ async def move_torrent(old_dir: Path, new_dir: Path, file_name: str, number: str
         and not await aiofiles.os.path.exists(torrent_file2_new_path)
     ):
         await move_file_async(torrent_file2, torrent_file2_new_path)
-        LogBuffer.log().write("\n 🍀 Torrent done!")
+        LogBuffer.log().write("\n ✅ 种子已移动")
 
 
 async def move_bif(old_dir: Path, new_dir: Path, file_name: str, naming_rule: str) -> None:
@@ -721,7 +713,7 @@ async def move_bif(old_dir: Path, new_dir: Path, file_name: str, naming_rule: st
         and not await aiofiles.os.path.exists(bif_new_path)
     ):
         await move_file_async(bif_old_path, bif_new_path)
-        LogBuffer.log().write("\n 🍀 Bif done!")
+        LogBuffer.log().write("\n ✅ BIF 已移动")
 
 
 async def move_trailer_video(old_dir: Path, new_dir: Path, file_name: str, naming_rule: str) -> None:
@@ -737,4 +729,4 @@ async def move_trailer_video(old_dir: Path, new_dir: Path, file_name: str, namin
         trailer_new_path = new_dir / (naming_rule + "-trailer" + media_type)
         if await aiofiles.os.path.exists(trailer_old_path) and not await aiofiles.os.path.exists(trailer_new_path):
             await move_file_async(trailer_old_path, trailer_new_path)
-            LogBuffer.log().write("\n 🍀 Trailer done!")
+            LogBuffer.log().write("\n ✅ 预告片完成")

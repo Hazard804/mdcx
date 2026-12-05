@@ -7,6 +7,7 @@ from lxml import etree
 
 from ..config.enums import FieldRule, Website
 from ..config.manager import manager
+from ..models.log_style import ICON_WARN
 from ..signals import signal
 from .base import BaseCrawler, Context, CralwerException, CrawlerData
 
@@ -161,7 +162,7 @@ class Fc2hubCrawler(BaseCrawler):
         trailer = await getTrailer(self.async_client, html_info, number)
         ctx.debug("预告片: 已获取到带时效参数的临时链接" if trailer else "预告片: 未获取到临时下载链接")
         if trailer:
-            signal.add_log("🟡 FC2Hub 预告片链接带时效参数，仅适合立即下载，不建议长期复用远程链接。")
+            signal.show_log_text(f" {ICON_WARN} FC2Hub 预告片链接带时效参数，仅适合立即下载，不建议长期复用远程链接")
         actor = studio if FieldRule.FC2_SELLER in manager.config.fields_rule else ""
 
         data = CrawlerData(

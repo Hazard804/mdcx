@@ -1121,5 +1121,5 @@ def load_config(self: "MyMAinWindow"):
         except Exception:
             signal_qt.show_traceback_log(traceback.format_exc())
     else:  # ini不存在，重新创建
-        signal_qt.show_log_text(f"Create config file: {config_path} ")
+        signal_qt.show_log_text(f"已创建配置文件: {config_path} ")
         self.pushButton_init_config_clicked()

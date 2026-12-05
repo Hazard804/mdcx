@@ -5,6 +5,7 @@ import aiofiles.os
 
 from ..config.extend import get_movie_path_setting
 from ..config.manager import manager
+from ..models.log_style import ICON_NOTE
 from ..signals import signal
 from ..utils.file import copy_file_async, move_file_async
 from .file import movie_lists
@@ -14,10 +15,11 @@ async def add_del_extras(mode: str) -> None:
     """
     添加/删除剧照
     """
-    signal.show_log_text(f"Start {mode} extrafanart extras! \n")
+    action = "添加" if mode == "add" else "删除"
+    signal.show_log_text(f"{ICON_NOTE} 开始{action}剧照 extras")
 
     movie_path = get_movie_path_setting().movie_path
-    signal.show_log_text(f" 🖥 Movie path: {movie_path} \n 🔎 Checking all videos, Please wait...")
+    signal.show_log_text(f" 📁 影片目录: {movie_path}\n 🔎 正在扫描所有视频，请稍候…")
     media_type = manager.config.media_type
     movie_list = await movie_lists([], media_type, movie_path)  # 获取所有需要刮削的影片列表
 
@@ -45,25 +47,25 @@ async def add_del_extras(mode: str) -> None:
                     file_path = extrafanart_copy_folder_path / file
                     file_new_path = extrafanart_copy_folder_path / file_new_name
                     await move_file_async(file_path, file_new_path)
-                signal.show_log_text(f" {count} new extras: \n  {extrafanart_copy_folder_path}")
+                signal.show_log_text(f" {count} 新增 extras\n  {extrafanart_copy_folder_path}")
                 new_count += 1
             else:
-                signal.show_log_text(f" {count} old extras: \n  {extrafanart_copy_folder_path}")
+                signal.show_log_text(f" {count} 已存在 extras\n  {extrafanart_copy_folder_path}")
         else:
             if await aiofiles.os.path.exists(extrafanart_copy_folder_path):
                 shutil.rmtree(extrafanart_copy_folder_path, ignore_errors=True)
-                signal.show_log_text(f" {count} del extras: \n  {extrafanart_copy_folder_path}")
+                signal.show_log_text(f" {count} 删除 extras\n  {extrafanart_copy_folder_path}")
                 new_count += 1
 
-    signal.show_log_text(f"\nDone! \n Total: {total_count}  {mode} copy: {new_count} ")
-    signal.show_log_text("================================================================================")
+    signal.show_log_text(f" ✅ 完成: 共 {total_count} 个目录，{action} {new_count} 个")
 
 
 async def add_del_theme_videos(mode: str) -> None:
-    signal.show_log_text(f"Start {mode} theme videos! \n")
+    action = "添加" if mode == "add" else "删除"
+    signal.show_log_text(f"{ICON_NOTE} 开始{action}主题视频")
 
     movie_path = get_movie_path_setting().movie_path
-    signal.show_log_text(f" 🖥 Movie path: {movie_path} \n 🔎 Checking all videos, Please wait...")
+    signal.show_log_text(f" 📁 影片目录: {movie_path}\n 🔎 正在扫描所有视频，请稍候…")
     movie_type = manager.config.media_type
     movie_list = await movie_lists([], movie_type, movie_path)  # 获取所有需要刮削的影片列表
 
@@ -90,15 +92,14 @@ async def add_del_theme_videos(mode: str) -> None:
                 if not await aiofiles.os.path.exists(theme_video_dir):
                     await aiofiles.os.mkdir(theme_video_dir)
                 await copy_file_async(trailer_file_path, theme_video)
-                signal.show_log_text(f" {count} new theme video: \n  {theme_video}")
+                signal.show_log_text(f" {count} 新增主题视频\n  {theme_video}")
                 new_count += 1
             else:
-                signal.show_log_text(f" {count} old theme video: \n  {theme_video}")
+                signal.show_log_text(f" {count} 已存在主题视频\n  {theme_video}")
         else:
             if await aiofiles.os.path.exists(theme_video_dir):
                 shutil.rmtree(theme_video_dir, ignore_errors=True)
-                signal.show_log_text(f" {count} del theme video: \n  {theme_video_dir}")
+                signal.show_log_text(f" {count} 删除主题视频\n  {theme_video_dir}")
                 new_count += 1
 
-    signal.show_log_text(f"\nDone! \n Total: {total_count}  {mode} copy: {new_count} ")
-    signal.show_log_text("================================================================================")
+    signal.show_log_text(f" ✅ 完成: 共 {total_count} 个目录，{action} {new_count} 个")

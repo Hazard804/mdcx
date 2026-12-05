@@ -77,6 +77,23 @@ def current_log_number() -> str:
     return _current_number.get()
 
 
+# 当前任务的进度上下文 (已启动序号, 总数)。里程碑日志靠它拼出 [12/50] 前缀。
+# 与番号一样用 ContextVar: 每个刮削任务独立, 深层调用点无需层层传参。
+_task_progress: ContextVar[tuple[int, int]] = ContextVar("mdcx_task_progress", default=(0, 0))
+
+
+def set_task_progress(seq: object, total: object) -> None:
+    """标记当前任务的进度序号; 传 0 表示不在任务内。"""
+    try:
+        _task_progress.set((int(seq or 0), int(total or 0)))
+    except (TypeError, ValueError):
+        _task_progress.set((0, 0))
+
+
+def current_task_progress() -> tuple[int, int]:
+    return _task_progress.get()
+
+
 # endregion
 
 # region 文本解析
@@ -343,11 +360,25 @@ class LogHub:
                 self._channels[name] = channel
             return channel
 
-    def write(self, channel: str, text: object, level: str | None = None, source: str | None = None) -> int:
+    def write(
+        self,
+        channel: str,
+        text: object,
+        level: str | None = None,
+        source: str | None = None,
+        default_level: str | None = None,
+    ) -> int:
         """写入一段文本, 返回写入的行数。
 
-        空行会被跳过: 视图是行级表格, 空行只会白占位置; 任务分隔线 (👇 / ====)
-        仍然保留, 由视图负责渲染分组感。
+        空行会被跳过: 视图是行级表格, 空行只会白占位置; 任务分隔线仍然保留,
+        由视图负责渲染分组感。
+
+        ``level`` 与 ``default_level`` 的区别:
+
+        - ``level``: 强制级别, 整段文本的所有行都用它 (异常堆栈用这个)。
+        - ``default_level``: 块级级别, 作用于「不是告警也不是错误」的行。
+          单文件详情块用它降为 DEBUG: 块内的 ``✅ 封面完成`` 这类过程信息跟着降级,
+          而 ``❌`` / ``⚠️`` 行仍按原级别保留, 不会被吞掉。
         """
         if text is None:
             return 0
@@ -366,7 +397,14 @@ class LogHub:
             for line in lines:
                 if len(line) > MAX_LINE_CHARS:
                     line = line[:MAX_LINE_CHARS] + " …（超长内容已截断）"
-                target.append(level or infer_level(line), line, default_source, ts)
+                if level is not None:
+                    line_level = level
+                else:
+                    line_level = infer_level(line)
+                    # 块级降级保留告警与错误: 详情块里的失败行仍然要能被「警告以上」筛出来
+                    if default_level is not None and line_level in (LEVEL_INFO, LEVEL_SUCCESS):
+                        line_level = default_level
+                target.append(line_level, line, default_source, ts)
         return len(lines)
 
     def snapshot(self, channel: str, after_seq: int) -> tuple[list[LogRecord], int, int]:

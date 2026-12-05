@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import webbrowser
+import zlib
 from pathlib import Path
 
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, QRect, Qt, QTimer
@@ -75,6 +76,40 @@ _FILTER_OPTIONS = (
     ("警告以上", LEVEL_RANK[LEVEL_WARN]),
     ("仅错误", LEVEL_RANK[LEVEL_ERROR]),
 )
+
+# 任务色: 按来源番号稳定分配, 让并发刮削时交错的行能靠颜色归组。
+# 只用于「来源」列, 不参与级别语义 (级别仍由色条与底色表达)。
+_TASK_COLOR_LIGHT = (
+    QColor("#0969da"),
+    QColor("#1a7f78"),
+    QColor("#8250df"),
+    QColor("#bf3989"),
+    QColor("#bc4c00"),
+    QColor("#2f855a"),
+    QColor("#a0416d"),
+    QColor("#57606a"),
+)
+_TASK_COLOR_DARK = (
+    QColor("#58a6ff"),
+    QColor("#39c5bb"),
+    QColor("#bc8cff"),
+    QColor("#ff7bda"),
+    QColor("#f0883e"),
+    QColor("#4cc38a"),
+    QColor("#ff9ecb"),
+    QColor("#8b949e"),
+)
+
+
+def task_color_index(source: str) -> int:
+    """把番号映射到固定的色槽。
+
+    用 crc32 而不是内置 hash: 后者在 Python 里带进程级随机化,
+    同一份日志两次打开会变颜色, 反而干扰记忆。
+    """
+    if not source:
+        return -1
+    return zlib.crc32(source.encode("utf-8", "replace")) % len(_TASK_COLOR_LIGHT)
 
 
 def _compact_count(count: int) -> str:
@@ -220,6 +255,13 @@ class LogItemDelegate(QStyledItemDelegate):
     def level_color(self, level: str) -> QColor:
         return (_LEVEL_COLOR_DARK if self.dark else _LEVEL_COLOR_LIGHT).get(level, QColor("#888888"))
 
+    def task_color(self, source: str) -> QColor | None:
+        """来源番号对应的任务色; 无来源时返回 None 交给调用方走默认色。"""
+        index = task_color_index(source)
+        if index < 0:
+            return None
+        return (_TASK_COLOR_DARK if self.dark else _TASK_COLOR_LIGHT)[index]
+
     def sizeHint(self, option, index):
         size = super().sizeHint(option, index)
         size.setHeight(self.ROW_HEIGHT)
@@ -254,17 +296,33 @@ class LogItemDelegate(QStyledItemDelegate):
             right = rect.right() - (4 if index.column() == index.model().columnCount() - 1 else 0)
             painter.drawLine(left, rect.top(), right, rect.top())
 
+        # 「来源」列: 左侧画任务色竖条, 并发时同番号的行靠颜色归组。
+        # 只在这一列画, 否则一行会重复出现四条色带。
+        if index.column() == 2 and record is not None and record.source:
+            color = self.task_color(record.source)
+            if color is not None:
+                painter.fillRect(QRect(rect.left() + 2, rect.top() + 3, 2, rect.height() - 6), color)
+
         if selected:
             painter.setPen(QColor("#ffffff"))
         elif index.column() == 1 and record is not None:
             painter.setPen(self.level_color(record.level))
+        elif index.column() == 2 and record is not None and record.source:
+            task_pen = self.task_color(record.source)
+            if task_pen is not None:
+                painter.setPen(task_pen)
         else:
             painter.setPen(QColor("#e6edf3") if self.dark else QColor("#24292f"))
 
         text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
-        if index.column() == 3 and record is not None and record.text.strip().startswith("👇"):
-            # 原文是 50 个👇 的分隔行, 表格里换成固定文案, 避免占满整行且更易定位
-            text = "▶  新的刮削任务"
+        if index.column() == 3 and record is not None:
+            stripped = record.text.strip()
+            if stripped.startswith("👇"):
+                # 原文是 50 个👇 的分隔行, 表格里换成固定文案, 避免占满整行且更易定位
+                text = "▶  新的刮削任务"
+            elif len(stripped) >= 8 and set(stripped) == {"="}:
+                # 纯等号分隔行: 内容留空, 只显示上面画出的那条线
+                text = ""
         metrics = QFontMetrics(self._font)
         available = max(0, rect.width() - 12)
         painter.drawText(

@@ -57,6 +57,15 @@ from mdcx.models.enums import FileMode
 from mdcx.models.flags import Flags
 from mdcx.models.log_buffer import LogBuffer
 from mdcx.models.log_hub import LogFileSink, log_hub
+from mdcx.models.log_style import (
+    ICON_ERROR,
+    ICON_NOTE,
+    ICON_SKIP,
+    ICON_TIME,
+    brief,
+    format_duration,
+    render_summary,
+)
 from mdcx.models.types import CrawlersResult, FileInfo, OtherInfo, ShowData
 from mdcx.signals import signal_qt
 from mdcx.tools.actress_db import ActressDB
@@ -223,7 +232,7 @@ class MyMAinWindow(QMainWindow):
             "例如 http://127.0.0.1:8000。\n"
             "▶️ 点击右上角 【开始检测】按钮以测试网络连通性。"
         )
-        signal_qt.add_log("🍯 你可以点击左下角的图标来 显示 / 隐藏 请求信息面板！")
+        signal_qt.add_log("ℹ️ 你可以点击左下角的图标来 显示 / 隐藏 请求信息面板")
         self.show_version()  # 日志页面显示版本信息
         self.creat_right_menu()  # 加载右键菜单
         self.pushButton_main_clicked()  # 切换到主界面
@@ -999,13 +1008,15 @@ class MyMAinWindow(QMainWindow):
         latest_version = check_version()
         if latest_version:
             if int(self.localversion) < int(latest_version):
-                self.new_version = f"\n🍉 有新版本了！（{latest_version}）"
+                self.new_version = f"\nℹ️ 有新版本 {latest_version}"
                 signal_qt.show_scrape_info()
                 self.Ui.label_show_version.setCursor(Qt.CursorShape.OpenHandCursor)  # 设置鼠标形状为十字形
-                version_info = f'基于 MDC-GUI 修改 · 当前版本: {self.localversion} （ <font color="red" >最新版本是: {latest_version}，请及时更新！🚀 </font>）'
+                version_info = (
+                    f"基于 MDC-GUI 修改 · 当前版本: {self.localversion}（⚠️ 最新版本 {latest_version}，请及时更新）"
+                )
                 download_link = f' ⬇️ <a href="{GITHUB_RELEASES_URL}">下载新版本</a>'
             else:
-                version_info = f'基于 MDC-GUI 修改 · 当前版本: {self.localversion} （ <font color="green">你使用的是最新版本！🎉 </font>）'
+                version_info = f"基于 MDC-GUI 修改 · 当前版本: {self.localversion}（✅ 已是最新版本）"
 
         feedback = f' 💌 问题反馈: <a href="{GITHUB_ISSUES_URL}">GitHub Issues</a>'
 
@@ -1143,35 +1154,31 @@ class MyMAinWindow(QMainWindow):
             Flags.rest_time_convert = Flags.rest_time_convert_
             if Flags.stop_other:
                 signal_qt.show_scrape_info("⛔️ 已手动停止！")
-                signal_qt.show_log_text(
-                    "⛔️ 已手动停止！\n================================================================================"
-                )
+                signal_qt.show_log_text(f"{ICON_ERROR} 已手动停止")
                 self.set_label_file_path.emit("⛔️ 已手动停止！")
                 return
             signal_qt.exec_set_processbar.emit(0)
             end_time = time.time()
-            used_time = str(round((end_time - Flags.start_time), 2))
-            if Flags.scrape_done:
-                average_time = str(round((end_time - Flags.start_time) / Flags.scrape_done, 2))
-            else:
-                average_time = used_time
+            used_seconds = max(0.0, end_time - Flags.start_time)
             signal_qt.show_scrape_info("⛔️ 刮削已手动停止！")
             self.set_label_file_path.emit(
-                f"⛔️ 刮削已手动停止！\n   已刮削 {Flags.scrape_done} 个视频, 还剩余 {Flags.total_count - Flags.scrape_done} 个! 刮削用时 {used_time} 秒"
+                f"⛔️ 刮削已手动停止！\n   已刮削 {Flags.scrape_done} 个视频, 还剩余 {Flags.total_count - Flags.scrape_done} 个! 刮削用时 {format_duration(used_seconds)}"
             )
+            # 与「全部完成」共用同一个汇总渲染: 字段、顺序、单位保持一致
             signal_qt.show_log_text(
-                f"\n ⛔️ 刮削已手动停止！\n 😊 已刮削 {Flags.scrape_done} 个视频, 还剩余 {Flags.total_count - Flags.scrape_done} 个! 刮削用时 {used_time} 秒, 停止用时 {self.stop_used_time} 秒"
+                render_summary(
+                    "刮削已手动停止",
+                    total=Flags.total_count,
+                    success=Flags.succ_count,
+                    failed=Flags.fail_count,
+                    start_ts=Flags.start_time,
+                    end_ts=end_time,
+                    failures=Flags.failed_list,
+                    pending=max(0, Flags.total_count - Flags.scrape_done),
+                    result_icon=ICON_SKIP,
+                )
             )
-            signal_qt.show_log_text("================================================================================")
-            signal_qt.show_log_text(
-                " ⏰ Start time".ljust(13) + ": " + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(Flags.start_time))
-            )
-            signal_qt.show_log_text(
-                " 🏁 End time".ljust(13) + ": " + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(end_time))
-            )
-            signal_qt.show_log_text(f"{' ⏱ Used time'.ljust(13)}: {used_time}S")
-            signal_qt.show_log_text(f"{' 🍕 Per time'.ljust(13)}: {average_time}S")
-            signal_qt.show_log_text("================================================================================")
+            signal_qt.show_log_text(f"{ICON_TIME} 停止用时 {format_duration(self.stop_used_time)}")
             Flags.again_dic.clear()
         except Exception:
             signal_qt.show_traceback_log(traceback.format_exc())
@@ -1192,15 +1199,15 @@ class MyMAinWindow(QMainWindow):
         start_time = time.time()
         self.set_label_file_path.emit(f"⛔️ 正在停止刮削...\n   正在停止已在运行的任务线程（1/{Flags.total_kills}）...")
         signal_qt.show_log_text(
-            f"\n ⛔️ {get_current_time()} 已停止添加新的刮削任务，正在停止已在运行的任务线程（{Flags.total_kills}）..."
+            f" ℹ️ {get_current_time()} 已停止添加新的刮削任务，正在停止运行中的线程（{Flags.total_kills}）"
         )
-        signal_qt.show_log_text(f"⛔️ 正在停止正在运行的任务线程 ({Flags.total_kills}) ...")
+        signal_qt.show_log_text(f" {ICON_ERROR} 正在停止运行中的任务线程 ({Flags.total_kills})…")
         i = 0
         for each in self.threads_list:
             i += 1
-            signal_qt.show_log_text(f"正在停止线程: {i}/{Flags.total_kills} {each.name} ...")
+            signal_qt.show_log_text(f"    停止线程 {i}/{Flags.total_kills} {each.name}")
         signal_qt.show_log_text(
-            "线程正在停止中，请稍后...\n 🍯 停止时间与线程数量及线程正在执行的任务有关，比如正在执行网络请求、文件下载等IO操作时，需要等待其释放资源。。。\n"
+            "线程正在停止中，请稍后…\n ℹ️ 停止耗时取决于线程数量与正在执行的任务，遇到网络请求或文件下载等 IO 操作时需要等待其释放资源"
         )
         signal_qt.stop = True
         for each in self.threads_list:  # 线程池的线程
@@ -1210,7 +1217,7 @@ class MyMAinWindow(QMainWindow):
 
         self.stop_used_time = get_used_time(start_time)
         signal_qt.show_log_text(f" 🕷 {get_current_time()} 已停止线程：{Flags.total_kills}/{Flags.total_kills}")
-        signal_qt.show_log_text(f" ⛔️ {get_current_time()} 所有线程已停止！({self.stop_used_time}s)")
+        signal_qt.show_log_text(f" ℹ️ {get_current_time()} 所有线程已停止（{format_duration(self.stop_used_time)}）")
         thread_remain_list = []
         [thread_remain_list.append(t.name) for t in threading.enumerate()]  # 剩余线程名字列表
         thread_remain = ", ".join(thread_remain_list)
@@ -1693,7 +1700,7 @@ class MyMAinWindow(QMainWindow):
         try:
             if target_dir.exists() and target_dir.is_dir() and not any(target_dir.iterdir()):
                 target_dir.rmdir()
-                signal_qt.show_log_text(f" ↩ 创建失败，已回滚空目录: {target_dir}")
+                signal_qt.show_log_text(f" ⚠️ 创建失败，已回滚空目录: {target_dir}")
         except Exception as error:
             signal_qt.show_log_text(
                 f" ⚠ 回滚空目录失败: {target_dir}\n    原因: {self._normalize_delete_error_reason(str(error))}"
@@ -1723,9 +1730,9 @@ class MyMAinWindow(QMainWindow):
         if output_dir is None:
             return
 
-        signal_qt.show_log_text(f" 🔗 开始创建{link_name}")
+        signal_qt.show_log_text(f" ℹ️ 开始创建{link_name}")
         signal_qt.show_log_text(f" 📁 目标目录: {output_dir}")
-        signal_qt.show_log_text(f" 📝 成功列表写入: {'是' if should_record_success else '否'}")
+        signal_qt.show_log_text(f" ℹ️ 成功列表写入: {'是' if should_record_success else '否'}")
 
         success_count = 0
         skipped_count = 0
@@ -1744,7 +1751,7 @@ class MyMAinWindow(QMainWindow):
                 source_path, output_dir, file_path, group_in_named_dir
             )
             for note in target_notes:
-                signal_qt.show_log_text(f" ℹ {note}")
+                signal_qt.show_log_text(f" ℹ️ {note}")
             ok, dir_error, created_dir = self._prepare_link_target_dir(target_path, group_in_named_dir)
             if not ok:
                 failure_details.append((target_path, dir_error))
@@ -1771,14 +1778,14 @@ class MyMAinWindow(QMainWindow):
                     if should_record_success:
                         success_paths_to_record.add(success_record_path)
                     if record_info:
-                        signal_qt.show_log_text(f" ℹ 成功列表记录路径: {success_record_path}\n    说明: {record_info}")
+                        signal_qt.show_log_text(f" ℹ️ 成功列表记录路径: {success_record_path}\n    说明: {record_info}")
                     signal_qt.show_log_text(f" ⏭ 已跳过{link_name}: {target_path}\n    原因: {info}")
                 else:
                     success_count += 1
                     if should_record_success:
                         success_paths_to_record.add(success_record_path)
                     if record_info:
-                        signal_qt.show_log_text(f" ℹ 成功列表记录路径: {success_record_path}\n    说明: {record_info}")
+                        signal_qt.show_log_text(f" ℹ️ 成功列表记录路径: {success_record_path}\n    说明: {record_info}")
                     signal_qt.show_log_text(f" ✅ 已创建{link_name}: {target_path}\n    源文件: {source_path}")
             else:
                 self._cleanup_empty_link_target_dir(target_path, created_dir)
@@ -1790,7 +1797,7 @@ class MyMAinWindow(QMainWindow):
         if should_record_success and success_paths_to_record:
             Flags.success_list.update(success_paths_to_record)
             executor.run(save_success_list())
-            signal_qt.show_log_text(f" 💾 已写入成功列表 {len(success_paths_to_record)} 项")
+            signal_qt.show_log_text(f" ℹ️ 已写入成功列表 {len(success_paths_to_record)} 项")
 
         fail_count = len(failure_details)
         signal_qt.show_log_text(
@@ -2566,7 +2573,7 @@ class MyMAinWindow(QMainWindow):
         movie_items = []
         for movie_path in get_movie_path_setting().movie_paths:
             if not Path(movie_path).exists():
-                signal_qt.show_log_text(f" 🔴 Movie folder does not exist: {movie_path}")
+                signal_qt.show_log_text(f" ❌ 影片目录不存在: {movie_path}")
                 continue
             c = get_movie_path_setting(movie_path_override=movie_path)
             ignore_dirs = c.ignore_dirs
@@ -2576,35 +2583,33 @@ class MyMAinWindow(QMainWindow):
             )
             movie_items.extend((movie_path, file_path) for file_path in movie_list)
         if not movie_items:
-            signal_qt.show_log_text("No movie found!")
-            signal_qt.show_log_text("================================================================================")
+            signal_qt.show_log_text(f" {ICON_NOTE} 未发现视频")
             signal_qt.reset_buttons_status.emit()
             return
-        signal_qt.show_log_text("Start move movies...")
+        signal_qt.show_log_text(f" {ICON_NOTE} 开始移动影片，共 {len(movie_items)} 个文件")
         skip_list = []
         for movie_path, file_path in movie_items:
             des_path = movie_path / "Movie_moved"
             if not des_path.exists():
-                signal_qt.show_log_text(f"Created folder: {des_path}")
+                signal_qt.show_log_text(f" 📁 已创建目录: {des_path}")
                 os.makedirs(des_path)
             file_name = file_path.name
             file_ext = file_path.suffix.lower()
             try:
                 shutil.move(file_path, des_path)
                 if file_ext in manager.config.media_type:
-                    signal_qt.show_log_text("   Move movie: " + file_name + " to Movie_moved Success!")
+                    signal_qt.show_log_text(f" ✅ 移动影片: {file_name}")
                 else:
-                    signal_qt.show_log_text("   Move sub: " + file_name + " to Movie_moved Success!")
+                    signal_qt.show_log_text(f" ✅ 移动字幕: {file_name}")
             except Exception as e:
                 skip_list.append([file_name, file_path, str(e)])
         if skip_list:
-            signal_qt.show_log_text(f"\n{len(skip_list)} file(s) did not move!")
+            signal_qt.show_log_text(f" ⚠️ {len(skip_list)} 个文件未移动")
             i = 0
             for info in skip_list:
                 i += 1
-                signal_qt.show_log_text(f"[{i}] {info[0]}\n file path: {info[1]}\n {info[2]}\n")
-        signal_qt.show_log_text("Move movies finished!")
-        signal_qt.show_log_text("================================================================================")
+                signal_qt.show_log_text(f" {i}. {info[0]}\n    路径: {info[1]}\n    原因: {brief(info[2])}")
+        signal_qt.show_log_text(" ✅ 影片移动完成")
         signal_qt.reset_buttons_status.emit()
 
     # endregion
@@ -3054,7 +3059,7 @@ class MyMAinWindow(QMainWindow):
             )
             self.network_check_future.result()
         except Exception as e:
-            signal_qt.show_net_info(f"\n⛔️ 网络检测出现异常：{e}")
+            signal_qt.show_net_info(f" ❌ 网络检测异常: {e}")
             signal_qt.show_net_info(
                 "================================================================================\n"
             )
@@ -3086,7 +3091,7 @@ class MyMAinWindow(QMainWindow):
             self.Ui.pushButton_check_net.setText(" 停止检测 ")
             if self.network_check_cancel_event:
                 self.network_check_cancel_event.set()
-            signal_qt.show_net_info("\n⛔️ 正在停止网络检测...")
+            signal_qt.show_net_info(" ℹ️ 正在停止网络检测…")
             self.Ui.pushButton_check_net.setStyleSheet(
                 "QPushButton#pushButton_check_net{color: white;background-color:#4C6EFF;}QPushButton:hover#pushButton_check_net{color: white;background-color: rgba(76,110,255,240)}QPushButton:pressed#pushButton_check_net{color: white;background-color:#4C6EE0}"
             )
@@ -3460,7 +3465,7 @@ class MyMAinWindow(QMainWindow):
 
     def auto_start(self):
         if Switch.AUTO_START in manager.config.switch_on:
-            signal_qt.show_log_text("\n\n 🍔 已启用「软件启动后自动刮削」！即将开始自动刮削！")
+            signal_qt.show_log_text("\n\n ℹ️ 已启用「软件启动后自动刮削」！即将开始自动刮削！")
             self.pushButton_start_scrape_clicked()
 
     # endregion

@@ -530,7 +530,7 @@ async def _translate_english_tag(tag_req: str, translate_by_list: list[Translato
     target_language = _get_actor_info_translate_language(manager.config.emby_on)
     for each in translate_by_list:
         if skip_reason := get_translator_skip_reason(each):
-            signal.add_log(f"🟡 Translation skipped!({each.capitalize()}) {skip_reason}")
+            signal.add_log(f"⚠️ 翻译跳过 ({each}) {skip_reason}")
             continue
 
         result = await translate_with_engine(
@@ -542,7 +542,7 @@ async def _translate_english_tag(tag_req: str, translate_by_list: list[Translato
         )
         if not result.translated_title:
             reason = result.title_error or result.error or "未获得有效翻译结果"
-            signal.add_log(f"🔴 Translation failed!({each.capitalize()}) Error: {reason}")
+            signal.add_log(f"❌ 翻译失败 ({each}) {reason}")
             continue
         actor_info.taglines = [result.title]
         return ""  # 清空tag_req表示已翻译
@@ -556,7 +556,7 @@ async def _translate_content(
     target_language = _get_actor_info_translate_language(manager.config.emby_on)
     for each in translators:
         if skip_reason := get_translator_skip_reason(each):
-            signal.add_log(f"🟡 Translation skipped!({each.capitalize()}) {skip_reason}")
+            signal.add_log(f"⚠️ 翻译跳过 ({each}) {skip_reason}")
             continue
 
         result = await translate_with_engine(
@@ -567,7 +567,7 @@ async def _translate_content(
             outline_language=target_language,
         )
         if not (result.translated_title or result.translated_outline):
-            signal.add_log(f"🔴 Translation failed!({each.capitalize()}) Error: {result.error}")
+            signal.add_log(f"❌ 翻译失败 ({each}) {result.error}")
             continue
         translated = False
         if tag and result.translated_title:

@@ -10,6 +10,7 @@ from ..config.resources import resources
 from ..gen.field_enums import CrawlerResultFields
 from ..manual import ManualConfig
 from ..models.log_buffer import LogBuffer
+from ..models.log_style import field_label, pad_display, seconds
 from ..models.types import BaseCrawlerResult, CrawlersResult, FileInfo
 from ..number import get_number_letters, strip_escape_strings
 from ..signals import signal
@@ -138,13 +139,21 @@ def show_movie_info(file_info: FileInfo, result: CrawlersResult):
         value = getattr(result, key, getattr(file_info, key, ""))
         if not value:
             continue
-        if key == CrawlerResultFields.OUTLINE or key == CrawlerResultFields.ORIGINALPLOT and len(value) > 100:
+        if key in (CrawlerResultFields.OUTLINE, CrawlerResultFields.ORIGINALPLOT) and len(str(value)) > 100:
+            # 长简介只留开头: 完整内容在 NFO 里, 日志里贴满屏反而看不到其他字段
             value = str(value)[:98] + "……（略）"
         elif key == "has_sub":
             value = "中文字幕"
+        elif key == CrawlerResultFields.RUNTIME and str(value).isdigit():
+            value = f"{value} 分钟"
+        elif key == CrawlerResultFields.SCORE:
+            value = f"{value} 分"
+        elif key == CrawlerResultFields.WANTED and str(value).isdigit():
+            value = f"{value} 人想看"
         elif key == CrawlerResultFields.ACTORS and NfoInclude.ACTOR_ALL in manager.config.nfo_include_new:
             value = result.all_actor
-        LogBuffer.log().write(f"\n     {key:<13}: {value}")
+        # 字段名转中文: title/outline/originaltitle 这类英文键对用户没有意义
+        LogBuffer.log().write(f"\n     {pad_display(field_label(key), 10)}{value}")
 
 
 def _normalize_path_for_definition(file_path: Path, file_number: str = "") -> str:
@@ -230,7 +239,7 @@ async def get_video_size(file_path: Path, file_number: str = ""):
         try:
             height, codec = await asyncio.to_thread(get_video_metadata, file_path)
         except Exception as e:
-            signal.show_log_text(f" 🔴 无法获取视频分辨率! 文件地址: {file_path}  错误信息: {e}")
+            signal.show_log_text(f" ❌ 无法获取视频分辨率! 文件地址: {file_path}  错误信息: {e}")
     elif hd_get == "path":
         height = _detect_height_from_path(file_path, file_number)
 
@@ -277,10 +286,12 @@ def add_definition_tag(res: BaseCrawlerResult, definition, codec):
 
 
 def show_result(res: CrawlersResult, start_time: float):
-    LogBuffer.log().write(res.site_log)
+    if res.site_log:
+        LogBuffer.log().write(res.site_log)
     if manager.config.show_from_log and res.field_log:  # 字段来源信息
-        LogBuffer.log().write("\n\n 📒 字段来源\n\n" + res.field_log.strip(" ").strip("\n"))
-    LogBuffer.log().write(f"\n 🍀 Data done!({get_used_time(start_time)}s)")
+        # field_log 由 render_field_sources 渲染, 自带「📒 字段来源」标题, 这里不再重复加
+        LogBuffer.log().write("\n" + res.field_log)
+    LogBuffer.log().write(f"\n ✅ 数据抓取完成 ({seconds(get_used_time(start_time))})")
 
 
 def render_name_template(

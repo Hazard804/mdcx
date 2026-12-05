@@ -471,7 +471,7 @@ class CutWindow(QDialog):
         try:
             img = Image.open(img_path)
         except Exception:
-            self.main_window.show_log_text(f"{traceback.format_exc()}\n Open Pic: {img_path}")
+            self.main_window.show_log_text(f"{traceback.format_exc()}\n 图片: {img_path}")
             return False
         img = img.convert("RGB")
         img_new_png = img.crop((self.c_x, self.c_y, self.c_x2, self.c_y2))
@@ -479,7 +479,7 @@ class CutWindow(QDialog):
             if os.path.exists(self.cut_poster_path):
                 delete_file_sync(self.cut_poster_path)
         except Exception as e:
-            self.main_window.show_log_text(" 🔴 Failed to remove old poster!\n    " + str(e))
+            self.main_window.show_log_text(" ❌ 删除旧封面失败\n    " + str(e))
             return False
         img_new_png.save(self.cut_poster_path, quality=95, subsampling=0)
         # poster加水印

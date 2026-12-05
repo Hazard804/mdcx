@@ -19,6 +19,7 @@ from ..config.manager import manager
 from ..config.resources import resources
 from ..image import cut_pic, fix_pic_async
 from ..models.flags import Flags
+from ..models.log_style import ICON_ERROR, ICON_NOTE, ICON_TIME, ICON_WARN
 from ..signals import signal
 from ..utils import get_used_time
 
@@ -69,9 +70,9 @@ async def update_emby_actor_photo() -> None:
         _raise_if_stop_requested()
         server_type = manager.config.server_type
         if "emby" == server_type:
-            signal.show_log_text("👩🏻 开始补全 Emby 演员头像...")
+            signal.show_log_text(f"{ICON_NOTE} 开始补全 Emby 演员头像")
         else:
-            signal.show_log_text("👩🏻 开始补全 Jellyfin 演员头像...")
+            signal.show_log_text(f"{ICON_NOTE} 开始补全 Jellyfin 演员头像")
         actor_list = await _get_emby_actor_list()
         _raise_if_stop_requested()
         gfriends_actor_data = await _get_gfriends_actor_data()
@@ -79,7 +80,7 @@ async def update_emby_actor_photo() -> None:
         if gfriends_actor_data:
             await _update_emby_actor_photo_execute(actor_list, gfriends_actor_data)
     except ActorPhotoTaskStopped:
-        signal.show_log_text("⛔️ 演员头像补全已手动停止！")
+        signal.show_log_text(f"{ICON_ERROR} 演员头像补全已手动停止")
     finally:
         signal.reset_buttons_status.emit()
 
@@ -109,24 +110,23 @@ async def _get_emby_actor_list() -> list[dict]:
             },
         )
 
-    signal.show_log_text(f"⏳ 连接 {server_name} 服务器...")
+    signal.show_log_text(f"{ICON_TIME} 正在连接 {server_name} 服务器…")
 
     if not manager.config.api_key:
-        signal.show_log_text(f"🔴 {server_name} API 密钥未填写！")
-        signal.show_log_text("================================================================================")
+        signal.show_log_text(f" {ICON_ERROR} {server_name} API 密钥未填写")
         return []
 
     async with manager.acquire_computed() as computed:
         response, error = await computed.async_client.get_json(url, headers=headers, use_proxy=False)
     _raise_if_stop_requested()
     if response is None:
-        signal.show_log_text(f"🔴 {server_name} 连接失败！请检查 {server_name} 地址 和 API 密钥是否正确填写！ {error}")
+        signal.show_log_text(f" {ICON_ERROR} {server_name} 连接失败，请检查地址与 API 密钥是否正确\n{error}")
         return []
 
     actor_list = response.get("Items", [])
-    signal.show_log_text(f"✅ {server_name} 连接成功！共有 {len(actor_list)} 个演员！")
+    signal.show_log_text(f" ✅ {server_name} 连接成功，共 {len(actor_list)} 个演员")
     if not actor_list:
-        signal.show_log_text("================================================================================")
+        signal.show_log_text(f" {ICON_WARN} {server_name} 未返回任何演员")
     return actor_list
 
 
@@ -181,13 +181,13 @@ async def _get_gfriends_actor_data() -> dict[str, str] | Literal[False] | None:
 
     if EmbyAction.ACTOR_PHOTO_NET in emby_on:
         update_data = False
-        signal.show_log_text("⏳ 连接 Gfriends 网络头像库...")
+        signal.show_log_text(f"{ICON_TIME} 正在连接 Gfriends 网络头像库…")
         net_url = f"{gfriends_github}/commits/master/Filetree.json"
         async with manager.acquire_computed() as computed:
             response, error = await computed.async_client.get_text(net_url)
         _raise_if_stop_requested()
         if response is None:
-            signal.show_log_text("🔴 Gfriends 查询最新数据更新时间失败！")
+            signal.show_log_text(f" {ICON_ERROR} Gfriends 查询最新数据更新时间失败")
             net_float = 0
             update_data = True
         else:
@@ -197,9 +197,9 @@ async def _get_gfriends_actor_data() -> dict[str, str] | Literal[False] | None:
                 net_float = time.mktime(lastest_time) - time.timezone
                 net_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(net_float))
             except Exception:
-                signal.show_log_text("🔴 Gfriends 历史页面解析失败！请向开发者报告! ")
+                signal.show_log_text(f" {ICON_ERROR} Gfriends 历史页面解析失败，请向开发者反馈")
                 return False
-            signal.show_log_text(f"✅ Gfriends 连接成功！最新数据更新时间: {net_time}")
+            signal.show_log_text(f" ✅ Gfriends 连接成功，最新数据更新于 {net_time}")
 
         # 更新：本地无文件时；更新时间过期；本地文件读取失败时，重新更新
         gfriends_json_path = resources.u("gfriends.json")
@@ -214,37 +214,37 @@ async def _get_gfriends_actor_data() -> dict[str, str] | Literal[False] | None:
                     content = await f.read()
                     gfriends_actor_data = json.loads(content)
             except Exception:
-                signal.show_log_text("🔴 本地缓存数据读取失败！需重新缓存！")
+                signal.show_log_text(f" {ICON_ERROR} 本地缓存读取失败，需要重新缓存")
                 update_data = True
             else:
                 local_float = await aiofiles.os.path.getmtime(gfriends_json_path)
                 local_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(local_float))
                 if not net_float or net_float > local_float:
-                    signal.show_log_text(f"🍉 本地缓存数据需要更新！本地数据更新时间: {local_time}")
+                    signal.show_log_text(f" ✅ 本地缓存需要更新，本地数据更新于 {local_time}")
                     update_data = True
                 else:
-                    signal.show_log_text(f"✅ 本地缓存数据无需更新！本地数据更新时间: {local_time}")
+                    signal.show_log_text(f" ✅ 本地缓存无需更新，本地数据更新于 {local_time}")
                     return gfriends_actor_data
 
         # 更新数据
         if update_data:
-            signal.show_log_text("⏳ 开始缓存 Gfriends 最新数据表...")
+            signal.show_log_text(f"{ICON_TIME} 开始缓存 Gfriends 最新数据表…")
             filetree_url = f"{raw_url}/master/Filetree.json"
             async with manager.acquire_computed() as computed:
                 response, error = await computed.async_client.get_content(filetree_url)
             _raise_if_stop_requested()
             if response is None:
-                signal.show_log_text("🔴 Gfriends 数据表获取失败！补全已停止！")
+                signal.show_log_text(f" {ICON_ERROR} Gfriends 数据表获取失败，补全已停止")
                 return False
             async with aiofiles.open(gfriends_json_path, "wb") as f:
                 await f.write(response)
-            signal.show_log_text("✅ Gfriends 数据表已缓存！")
+            signal.show_log_text(" ✅ Gfriends 数据表已缓存")
             try:
                 async with aiofiles.open(gfriends_json_path, encoding="utf-8") as f:
                     content = await f.read()
                     gfriends_actor_data = json.loads(content)
             except Exception:
-                signal.show_log_text("🔴 本地缓存数据读取失败！补全已停止！")
+                signal.show_log_text(f" {ICON_ERROR} 本地缓存读取失败，补全已停止")
                 return False
             else:
                 content = gfriends_actor_data.get("Content")
@@ -321,7 +321,7 @@ async def _get_graphis_pic(actor_name: str) -> tuple[Path | None, Path | None, s
         res, error = await computed.async_client.get_text(url)
     _raise_if_stop_requested()
     if res is None:
-        logs += f"🔴 graphis.ne.jp 请求失败！\n{error}"
+        logs += f"❌ graphis.ne.jp 请求失败！\n{error}"
         return None, None, logs
     html = Selector(res)
     src = html.xpath("//div[@class='gp-model-box']/ul/li/a/img/@src").getall()
@@ -341,13 +341,13 @@ async def _get_graphis_pic(actor_name: str) -> tuple[Path | None, Path | None, s
                     await fix_pic_async(pic_path, backdrop_path)
                 return pic_path, backdrop_path, logs
         else:
-            logs += "🔴 graphis.ne.jp 头像获取失败！ "
+            logs += "❌ graphis.ne.jp 头像获取失败！ "
     if not has_backdrop and EmbyAction.GRAPHIS_BACKDROP in emby_on:
         if await download_file_with_filepath(big_pic, backdrop_path, actor_folder):
             logs += "🍊 使用 graphis.ne.jp 背景！ "
             await fix_pic_async(backdrop_path, backdrop_path)
         else:
-            logs += "🔴 graphis.ne.jp 背景获取失败！ "
+            logs += "❌ graphis.ne.jp 背景获取失败！ "
     return pic_path, backdrop_path, logs
 
 
@@ -408,7 +408,7 @@ async def _update_emby_actor_photo_execute(actor_list: list[dict], gfriends_acto
                     succ += 1
                     continue
                 signal.show_log_text(
-                    f"\n{deal_percent} 🔴 {i}/{count_all} 没有找到头像！ 👩🏻 {actor_name}  {logs}\n{actor_homepage}"
+                    f"\n{deal_percent} ❌ {i}/{count_all} 没有找到头像！ 👩🏻 {actor_name}  {logs}\n{actor_homepage}"
                 )
                 fail += 1
                 continue
@@ -424,7 +424,7 @@ async def _update_emby_actor_photo_execute(actor_list: list[dict], gfriends_acto
             if not await aiofiles.os.path.isfile(file_path):
                 if not await download_file_with_filepath(pic_path, file_path, actor_folder):
                     signal.show_log_text(
-                        f"\n{deal_percent} 🔴 {i}/{count_all} 头像下载失败！ 👩🏻 {actor_name}  {logs}\n{actor_homepage}"
+                        f"\n{deal_percent} ❌ {i}/{count_all} 头像下载失败！ 👩🏻 {actor_name}  {logs}\n{actor_homepage}"
                     )
                     fail += 1
                     continue
@@ -472,7 +472,7 @@ async def _update_emby_actor_photo_execute(actor_list: list[dict], gfriends_acto
                 error_parts.append(f"背景上传失败: {backdrop_err}")
             err = " | ".join(error_parts)
             signal.show_log_text(
-                f"\n{deal_percent} 🔴 {i}/{count_all} 头像上传失败！ 👩🏻 {actor_name}  {logs}\n{actor_homepage} {err}"
+                f"\n{deal_percent} ❌ {i}/{count_all} 头像上传失败！ 👩🏻 {actor_name}  {logs}\n{actor_homepage} {err}"
             )
             fail += 1
     signal.show_log_text(
@@ -484,8 +484,7 @@ def _get_local_actor_photo() -> dict[str, str] | Literal[False]:
     """This function is intended to be sync."""
     actor_photo_folder = manager.config.actor_photo_folder
     if actor_photo_folder == "" or not os.path.isdir(actor_photo_folder):
-        signal.show_log_text("🔴 本地头像库文件夹不存在！补全已停止！")
-        signal.show_log_text("================================================================================")
+        signal.show_log_text(f" {ICON_ERROR} 本地头像库文件夹不存在，补全已停止")
         return False
     else:
         local_actor_photo_dic = {}
@@ -497,8 +496,7 @@ def _get_local_actor_photo() -> dict[str, str] | Literal[False]:
                     local_actor_photo_dic[file] = pic_path
 
         if not local_actor_photo_dic:
-            signal.show_log_text("🔴 本地头像库文件夹未发现头像图片！请把图片放到文件夹中！")
-            signal.show_log_text("================================================================================")
+            signal.show_log_text(f" {ICON_ERROR} 本地头像库文件夹未发现头像图片，请把图片放到文件夹中")
             return False
         return local_actor_photo_dic
 

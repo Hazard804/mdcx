@@ -1378,7 +1378,7 @@ class AsyncWebClient:
                     self._log_cf(f"⚠️ {error}", host)
                 elif str(method).upper() == "GET":
                     if html_bypass_cache:
-                        self._log_cf(f"↩️ mirror 失败（强刷已启用），回退 /html: {mirror_error}", host)
+                        self._log_cf(f"⚠️ mirror 失败（强刷已启用），回退 /html: {mirror_error}", host)
                     else:
                         self._log_cf(f"↩️ mirror 失败，回退 /html: {mirror_error}", host)
                     bypass_response, html_error = await self._call_bypass_html(

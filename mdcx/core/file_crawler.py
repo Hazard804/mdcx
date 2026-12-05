@@ -12,6 +12,7 @@ from ..manual import ManualConfig
 from ..models.enums import FileMode
 from ..models.flags import Flags
 from ..models.log_buffer import LogBuffer
+from ..models.log_style import FieldTrace, render_field_sources, summarize_value
 from ..models.types import CrawlerInput, CrawlerResponse, CrawlerResult, CrawlersResult, CrawlTask
 from ..number import is_uncensored
 from ..utils.dataclass import update
@@ -323,7 +324,7 @@ class FileScraper:
             try:
                 web_data = await self._call_crawler(task_input, site)
             except Exception as e:
-                LogBuffer.log().write(f"\n 💡 ExtraFanart 回退来源不可用: {site.value} ({e})")
+                LogBuffer.log().write(f"\n ℹ️ Extra背景图 回退来源不可用: {site.value} ({e})")
                 continue
             if web_data.data is None or not web_data.data.extrafanart:
                 continue
@@ -377,6 +378,9 @@ class FileScraper:
         failed: set[tuple[Website, Language]] = set()  # 记录失败的网站
         reduced = CrawlersResult.empty()
         req_info: list[str] = []  # 请求信息列表
+        # 字段来源改成结构化收集, 循环结束后统一渲染:
+        # 历史上每个字段都重复打印优先级设置与分隔线, 19 个字段就是 19 遍噪音
+        field_traces: list[FieldTrace] = []
         try_all_images = bool(
             getattr(self.config, "scrape_like", "") == "info"
             and getattr(self.config, "field_priority_try_all_images", False)
@@ -394,10 +398,8 @@ class FileScraper:
             f_sites = [s for s in type_field_config.site_prority if s in type_site_set]
             f_lang = f_config.language
 
-            reduced.field_log += (
-                f"\n\n    📌 {field} \n    ====================================\n"
-                f"    🌐 优先级设置: {' -> '.join(s.value for s in f_sites)}"
-            )
+            trace = FieldTrace(field=field.value)
+            field_traces.append(trace)
 
             # 按优先级依次尝试获取字段值
             for site in f_sites:
@@ -412,8 +414,7 @@ class FileScraper:
                 if key in all_res:
                     site_data = all_res[key]
                 elif key in failed:
-                    # 不再请求已失败的网站
-                    reduced.field_log += f"\n    🔴 {site:<15} (已失败, 跳过)"
+                    # 不再请求已失败的网站; 失败本身已由 site_log 汇总, 这里不重复记
                     continue
                 else:
                     # 如果网站数据尚未请求，则进行请求
@@ -425,7 +426,8 @@ class FileScraper:
                             task_input.language = Language.JP
                             task_input.org_language = Language.JP
                         web_data = await self._call_crawler(task_input, site)
-                        req_info.append(f"{sprint_source(*key)} ({web_data.debug_info.execution_time:.2f}s)")
+                        elapsed = web_data.debug_info.execution_time
+                        req_info.append(f"{site.value} {elapsed:.2f}s ✅")
                         if web_data.data is None:
                             if e := web_data.debug_info.error:
                                 raise e
@@ -437,32 +439,32 @@ class FileScraper:
                         if site in MULTI_LANGUAGE_WEBSITES and (site, Language.UNDEFINED) not in all_res:
                             all_res[(site, Language.UNDEFINED)] = web_data.data
                     except TimeoutError:
-                        reduced.field_log += f"\n    🔴 {site:<15} (请求超时)"
+                        req_info.append(f"{site.value} 超时 ❌")
                         failed.add(key)
                         continue
                     except Exception as e:
-                        reduced.field_log += f"\n    🔴 {site:<15} (失败: {str(e)})"
+                        req_info.append(f"{site.value} 失败 ❌")
                         failed.add(key)
                         continue
 
                 # 检查字段数据
                 field_value = getattr(site_data, field.value, None)
                 if not field_value:
-                    reduced.field_log += f"\n    🔴 {site:<15} (未找到)"
+                    # 站点没有这个字段属于常态, 只影响「未获取」的判定, 不进舍弃列表
                     continue
                 if field == CrawlerResultFields.RUNTIME and self._is_invalid_runtime(field_value):
-                    reduced.field_log += f"\n    🟡 {site:<15} (runtime=0, 舍弃)"
+                    trace.drops.append((site.value, f"时长无效（{field_value}）"))
                     continue
                 if field == CrawlerResultFields.RELEASE:
                     normalized_release = self._normalize_release(field_value)
                     if not normalized_release:
-                        reduced.field_log += f"\n    🟡 {site:<15} (release无效, 舍弃: {field_value})"
+                        trace.drops.append((site.value, f"日期无效（{field_value}）"))
                         continue
                     field_value = normalized_release
                 if field == CrawlerResultFields.YEAR:
                     normalized_year = self._normalize_year(field_value)
                     if not normalized_year:
-                        reduced.field_log += f"\n    🟡 {site:<15} (year无效, 舍弃: {field_value})"
+                        trace.drops.append((site.value, f"年份无效（{field_value}）"))
                         continue
                     field_value = normalized_year
 
@@ -483,14 +485,14 @@ class FileScraper:
                 # 保存数据
                 if is_primary_field_value:
                     setattr(reduced, field.value, field_value)
-                    reduced.field_log += f"\n    🟢 {site}\n     ↳{getattr(reduced, field.value)}"
+                    trace.winner = site.value
+                    trace.summary = summarize_value(field.value, field_value)
                 elif try_all_images and field in image_fields:
-                    reduced.field_log += f"\n    🟢 {site} (候选)\n     ↳{field_value}"
+                    trace.candidates.append((site.value, summarize_value(field.value, field_value)))
                 # 找到有效数据，跳出循环继续处理下一个字段
                 if not (try_all_images and field in image_fields):
                     break
-            else:  # 所有来源都无此字段
-                reduced.field_log += "\n    🔴 所有来源均无数据"
+            # 没有 break 说明所有来源都没有该字段: winner 为空即代表此语义, 无需额外记录
 
         # 所有来源均失败
         if len(all_res) == 0:
@@ -568,7 +570,11 @@ class FileScraper:
         # 对 actors 的所有后处理都需要同样地应用到 all_actors
         reduced.all_actors = list(dict.fromkeys(chain(reduced.all_actors, reduced.actors)))
 
-        reduced.site_log = f"\n 🌐 [website] {'-> '.join(req_info)}"
+        reduced.site_log = f"\n 🌐 站点: {' → '.join(req_info)}" if req_info else ""
+
+        # 字段来源在这里一次性渲染: 字段 → 站点 的对照表 + 站点耗时 + 被舍弃的候选。
+        # 主表只回答「哪个字段来自哪」, 细节留给「舍弃的候选」段。
+        reduced.field_log = render_field_sources(field_traces)
 
         return reduced
 
@@ -603,7 +609,7 @@ class FileScraper:
             # external_id
             res.external_ids[website] = web_data_json.external_id
 
-            res.site_log = f"\n 🌐 [website] {sprint_source(website, title_language)} ({execution_time:.2f}s)"
+            res.site_log = f"\n 🌐 站点: {sprint_source(website, title_language)} ({execution_time:.2f}s)"
 
         res.actor_amazon = web_data_json.actors
         res.all_actors = list(dict.fromkeys(chain(res.all_actors, web_data_json.actors)))

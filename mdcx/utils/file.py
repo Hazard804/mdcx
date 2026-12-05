@@ -10,6 +10,7 @@ import aiofiles.os
 from PIL import Image
 
 from ..consts import IS_MAC, IS_WINDOWS
+from ..models.log_hub import LEVEL_DEBUG
 from ..signals import signal
 
 
@@ -51,7 +52,7 @@ def delete_file_sync(p: str | Path):
         return True, ""
     except Exception as e:
         error_info = f" 删除文件: {p}\n 错误: {e}\n{traceback.format_exc()}"
-        signal.add_log(error_info)
+        signal.show_log_text(error_info, default_level=LEVEL_DEBUG)
         print(error_info)
     return False, error_info
 
@@ -66,7 +67,7 @@ def move_file_sync(old: str | Path, new: str | Path):
         return True, ""
     except Exception as e:
         error_info = f" 移动文件: {old}\n 目标: {new} \n 错误: {e}\n{traceback.format_exc()}\n"
-        signal.add_log(error_info)
+        signal.show_log_text(error_info, default_level=LEVEL_DEBUG)
         print(error_info)
     return False, error_info
 
@@ -84,7 +85,7 @@ def copy_file_sync(old: Path | str, new: Path | str):
         return True, ""
     except Exception as e:
         error_info = f" 复制文件: {old}\n 目标: {new} \n 错误: {e}\n{traceback.format_exc()}"
-        signal.add_log(error_info)
+        signal.show_log_text(error_info, default_level=LEVEL_DEBUG)
         print(error_info)
     return False, error_info
 
@@ -106,7 +107,7 @@ def resolve_link_source_sync(p: str | Path):
         return False, p, f"不存在: {p}"
     except Exception as e:
         error_info = f" 解析链接源文件: {p}\n 错误: {e}\n{traceback.format_exc()}"
-        signal.add_log(error_info)
+        signal.show_log_text(error_info, default_level=LEVEL_DEBUG)
         print(error_info)
         return False, p, error_info
 
@@ -123,7 +124,7 @@ def resolve_success_record_source_sync(p: str | Path):
         return True, p, ""
     except Exception as e:
         error_info = f" 解析成功列表源文件: {p}\n 错误: {e}\n{traceback.format_exc()}"
-        signal.add_log(error_info)
+        signal.show_log_text(error_info, default_level=LEVEL_DEBUG)
         print(error_info)
         return False, p, error_info
 
@@ -141,7 +142,7 @@ def create_symlink_sync(source: str | Path, target: str | Path):
         return True, ""
     except Exception as e:
         error_info = f" 创建软链接: {target}\n 源文件: {source}\n 错误: {e}\n{traceback.format_exc()}"
-        signal.add_log(error_info)
+        signal.show_log_text(error_info, default_level=LEVEL_DEBUG)
         print(error_info)
         return False, error_info
 
@@ -163,7 +164,7 @@ def create_hardlink_sync(source: str | Path, target: str | Path):
         return True, ""
     except Exception as e:
         error_info = f" 创建硬链接: {target}\n 源文件: {source}\n 错误: {e}\n{traceback.format_exc()}"
-        signal.add_log(error_info)
+        signal.show_log_text(error_info, default_level=LEVEL_DEBUG)
         print(error_info)
         return False, error_info
 
@@ -175,12 +176,12 @@ def check_pic_sync(p: str):
                 img.load()  # 如果图片不完整，报错OSError: image file is truncated
                 return img.size
         except Exception as e:
-            signal.add_log(f"文件损坏: {p} \n Error: {e}")
+            signal.show_log_text(f"文件损坏: {p}\n 错误: {e}", default_level=LEVEL_DEBUG)
             try:
                 os.remove(p)
-                signal.add_log("删除成功！")
+                signal.show_log_text(f"已删除损坏文件: {p}", default_level=LEVEL_DEBUG)
             except Exception:
-                signal.add_log("删除失败！")
+                signal.show_log_text(f"删除损坏文件失败: {p}", default_level=LEVEL_DEBUG)
     return False
 
 
@@ -221,7 +222,7 @@ async def delete_file_async(p: str | Path):
         return True, ""
     except Exception as e:
         error_info = f" 删除文件: {p}\n 错误: {e}\n{traceback.format_exc()}"
-        signal.add_log(error_info)
+        signal.show_log_text(error_info, default_level=LEVEL_DEBUG)
         print(error_info)
         return False, error_info
 
@@ -237,7 +238,7 @@ async def move_file_async(old: str | Path, new: str | Path):
         return True, ""
     except Exception as e:
         error_info = f" 移动文件: {old}\n 目标: {new} \n 错误: {e}\n{traceback.format_exc()}"
-        signal.add_log(error_info)
+        signal.show_log_text(error_info, default_level=LEVEL_DEBUG)
         print(error_info)
     return False, error_info
 
@@ -255,7 +256,7 @@ async def copy_file_async(old: str | Path, new: str | Path):
         return True, ""
     except Exception as e:
         error_info = f" 复制文件: {old}\n 目标: {new} \n 错误: {e}\n{traceback.format_exc()}"
-        signal.add_log(error_info)
+        signal.show_log_text(error_info, default_level=LEVEL_DEBUG)
         print(error_info)
     return False, error_info
 
@@ -275,10 +276,10 @@ async def check_pic_async(p: str | Path):
             result = await asyncio.to_thread(_check_pic_blocking, p)
             return result
         except Exception as e:
-            signal.add_log(f"文件损坏: {p} \n Error: {e}")
+            signal.show_log_text(f"文件损坏: {p}\n 错误: {e}", default_level=LEVEL_DEBUG)
             try:
                 await aiofiles.os.remove(p)
-                signal.add_log("删除成功！")
+                signal.show_log_text(f"已删除损坏文件: {p}", default_level=LEVEL_DEBUG)
             except Exception:
-                signal.add_log("删除失败！")
+                signal.show_log_text(f"删除损坏文件失败: {p}", default_level=LEVEL_DEBUG)
     return False

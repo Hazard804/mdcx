@@ -282,7 +282,7 @@ def fix_pic(pic_path: Path, new_path: Path):
         fixed_pic = fixed_pic.convert("RGB")
         fixed_pic.save(new_path, quality=95, subsampling=0)
     except Exception:
-        signal.show_log_text(f"{traceback.format_exc()}\n Pic: {pic_path}")
+        signal.show_log_text(f"{traceback.format_exc()}\n 图片: {pic_path}")
         signal.show_traceback_log(traceback.format_exc())
     finally:
         if pic is not None:

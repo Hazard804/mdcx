@@ -20,6 +20,7 @@ from ping3 import ping
 from ..config.manager import manager
 from ..consts import GITHUB_RELEASES_API_LATEST
 from ..models.log_buffer import LogBuffer
+from ..models.log_style import ICON_WARN, brief
 from ..network_fingerprint import build_amazon_headers
 from ..signals import signal
 from ..utils import executor
@@ -271,10 +272,10 @@ async def _validate_dmm_image_url(url: str, length: bool = False, real_url: bool
                 if response is None:
                     last_error = error
                     if retry_attempt < max_retries - 1 and _should_retry_link_error(error):
-                        signal.add_log(f"🟡 检测链接失败，正在重试 ({retry_attempt + 1}/{max_retries}): {error}")
+                        signal.add_log(f"⚠️ 检测链接失败，正在重试 ({retry_attempt + 1}/{max_retries}): {error}")
                         await asyncio.sleep(0.6 * (retry_attempt + 1))
                         continue
-                    signal.add_log(f"🔴 检测链接失败: {error}")
+                    signal.add_log(f"❌ 检测链接失败: {error}")
                     return
 
                 true_url = normalize_media_url(str(response.url), strip_dmm_probe_params=added_probe)
@@ -282,15 +283,15 @@ async def _validate_dmm_image_url(url: str, length: bool = False, real_url: bool
                     return true_url
 
                 if "login" in true_url:
-                    signal.add_log(f"🔴 检测链接失败: 需登录 {true_url}")
+                    signal.add_log(f"❌ 检测链接失败: 需登录 {true_url}")
                     return
 
                 if _is_html_content_type(response.headers.get("Content-Type")):
-                    signal.add_log(f"🔴 检测链接失败: 返回HTML页面 {true_url}")
+                    signal.add_log(f"❌ 检测链接失败: 返回HTML页面 {true_url}")
                     return
 
                 if _is_invalid_image_redirect_url(true_url):
-                    signal.add_log(f"🔴 检测链接失败: 图片已被网站删除 {true_url}")
+                    signal.add_log(f"❌ 检测链接失败: 图片已被网站删除 {true_url}")
                     return
 
                 if content_length := _parse_content_length(response.headers.get("Content-Length")):
@@ -299,29 +300,29 @@ async def _validate_dmm_image_url(url: str, length: bool = False, real_url: bool
 
                 if response.content and len(response.content) > 0:
                     if _looks_like_html_content(response.content):
-                        signal.add_log(f"🔴 检测链接失败: 返回HTML页面 {true_url}")
+                        signal.add_log(f"❌ 检测链接失败: 返回HTML页面 {true_url}")
                         return
                     signal.add_log(f"✅ 检测链接通过: 预下载成功 {true_url}")
                     return len(response.content) if length else true_url
 
                 last_error = f"未返回大小且预下载失败 {true_url}"
                 if retry_attempt < max_retries - 1:
-                    signal.add_log(f"🟡 检测链接失败，正在重试 ({retry_attempt + 1}/{max_retries}): {last_error}")
+                    signal.add_log(f"⚠️ 检测链接失败，正在重试 ({retry_attempt + 1}/{max_retries}): {last_error}")
                     await asyncio.sleep(0.6 * (retry_attempt + 1))
                     continue
-                signal.add_log(f"🔴 检测链接失败: {last_error}")
+                signal.add_log(f"❌ 检测链接失败: {last_error}")
                 return
             except Exception as e:
                 last_error = str(e)
                 if retry_attempt < max_retries - 1:
-                    signal.add_log(f"🟡 检测链接异常，正在重试 ({retry_attempt + 1}/{max_retries}): {e}")
+                    signal.add_log(f"⚠️ 检测链接异常，正在重试 ({retry_attempt + 1}/{max_retries}): {e}")
                     await asyncio.sleep(0.6 * (retry_attempt + 1))
                     continue
-                signal.add_log(f"🔴 检测链接失败: 未知异常 {e} {normalized}")
+                signal.add_log(f"❌ 检测链接失败: 未知异常 {e} {normalized}")
                 return
 
     if last_error:
-        signal.add_log(f"🔴 检测链接失败: {last_error}")
+        signal.add_log(f"❌ 检测链接失败: {last_error}")
     return
 
 
@@ -404,7 +405,7 @@ async def check_url(url: str, length: bool = False, real_url: bool = False):
         return
 
     if "http" not in url:
-        signal.add_log(f"🔴 检测链接失败: 格式错误 {url}")
+        signal.add_log(f"❌ 检测链接失败: 格式错误 {url}")
         return
 
     normalized_url = normalize_media_url(url)
@@ -422,11 +423,11 @@ async def check_url(url: str, length: bool = False, real_url: bool = False):
                 # 处理请求失败的情况
                 if response is None:
                     if retry_attempt < max_retries - 1:
-                        signal.add_log(f"🟡 检测链接失败，正在重试 ({retry_attempt + 1}/{max_retries}): {error}")
+                        signal.add_log(f"⚠️ 检测链接失败，正在重试 ({retry_attempt + 1}/{max_retries}): {error}")
                         await asyncio.sleep(1 + retry_attempt)  # 指数退避
                         continue
                     else:
-                        signal.add_log(f"🔴 检测链接失败: {error}")
+                        signal.add_log(f"❌ 检测链接失败: {error}")
                         return
 
                 # 不输出获取 dmm预览视频(trailer) 最高分辨率的测试结果到日志中
@@ -440,18 +441,18 @@ async def check_url(url: str, length: bool = False, real_url: bool = False):
 
                 # 检查是否需要登录
                 if "login" in true_url:
-                    signal.add_log(f"🔴 检测链接失败: 需登录 {true_url}")
+                    signal.add_log(f"❌ 检测链接失败: 需登录 {true_url}")
                     return
 
                 if _is_html_content_type(response.headers.get("Content-Type")):
-                    signal.add_log(f"🔴 检测链接失败: 返回HTML页面 {true_url}")
+                    signal.add_log(f"❌ 检测链接失败: 返回HTML页面 {true_url}")
                     return
 
                 # 检查是否带有图片不存在的关键词
                 bad_url_keys = ["now_printing", "nowprinting", "noimage", "nopic", "media_violation"]
                 for each_key in bad_url_keys:
                     if each_key in true_url:
-                        signal.add_log(f"🔴 检测链接失败: 图片已被网站删除 {url}")
+                        signal.add_log(f"❌ 检测链接失败: 图片已被网站删除 {url}")
                         return
 
                 # 获取文件大小
@@ -462,16 +463,16 @@ async def check_url(url: str, length: bool = False, real_url: bool = False):
 
                     if content is not None and len(content) > 0:
                         if _looks_like_html_content(content):
-                            signal.add_log(f"🔴 检测链接失败: 返回HTML页面 {true_url}")
+                            signal.add_log(f"❌ 检测链接失败: 返回HTML页面 {true_url}")
                             return
                         signal.add_log(f"✅ 检测链接通过: 预下载成功 {true_url}")
                         return 10240 if length else true_url
                     else:
-                        signal.add_log(f"🔴 检测链接失败: 未返回大小且预下载失败 {true_url}")
+                        signal.add_log(f"❌ 检测链接失败: 未返回大小且预下载失败 {true_url}")
                         return
                 # 如果返回内容的文件大小 < 8k，视为不可用
                 elif int(content_length) < 8192:
-                    signal.add_log(f"🔴 检测链接失败: 返回大小({content_length}) < 8k {true_url}")
+                    signal.add_log(f"❌ 检测链接失败: 返回大小({content_length}) < 8k {true_url}")
                     return
 
                 signal.add_log(f"✅ 检测链接通过: 返回大小({content_length}) {true_url}")
@@ -479,11 +480,11 @@ async def check_url(url: str, length: bool = False, real_url: bool = False):
 
             except Exception as e:
                 if retry_attempt < max_retries - 1:
-                    signal.add_log(f"🟡 检测链接异常，正在重试 ({retry_attempt + 1}/{max_retries}): {e}")
+                    signal.add_log(f"⚠️ 检测链接异常，正在重试 ({retry_attempt + 1}/{max_retries}): {e}")
                     await asyncio.sleep(1 + retry_attempt)
                     continue
                 else:
-                    signal.add_log(f"🔴 检测链接失败: 未知异常 {e} {url}")
+                    signal.add_log(f"❌ 检测链接失败: 未知异常 {e} {url}")
                     return
 
 
@@ -524,11 +525,11 @@ async def get_amazon_data(req_url: str) -> tuple[bool, str]:
         cooldown, penalty_level, escalated = await _amazon_request_throttle.register_result(throttled=throttled)
         if throttled:
             if escalated:
-                signal.add_log(f"🟡 Amazon 命中限流，动态退避 {cooldown:.2f}s (level={penalty_level}) {req_url}")
+                signal.add_log(f"⚠️ Amazon 命中限流，动态退避 {cooldown:.2f}s (level={penalty_level}) {req_url}")
             elif cooldown >= 0.8:
-                signal.add_log(f"🟡 Amazon 限流冷却延续 {cooldown:.2f}s {req_url}")
+                signal.add_log(f"⚠️ Amazon 限流冷却延续 {cooldown:.2f}s {req_url}")
         elif waited >= 0.6:
-            signal.add_log(f"🟡 Amazon 请求自适应等待 {waited:.2f}s {req_url}")
+            signal.add_log(f"⚠️ Amazon 请求自适应等待 {waited:.2f}s {req_url}")
         return html_info, error
 
     async with manager.acquire_computed() as computed:
@@ -650,7 +651,7 @@ async def get_dmm_trailer(trailer_url: str) -> str:
                                 else:
                                     # 其他4xx/5xx错误，继续重试
                                     retry_msg = (
-                                        f"🟡 转换后的URL检测失败 (HTTP {response.status_code})，"
+                                        f"⚠️ 转换后的URL检测失败 (HTTP {response.status_code})，"
                                         f"准备重试 ({attempt + 1}/3)..."
                                     )
                                     signal.add_log(retry_msg)
@@ -669,7 +670,7 @@ async def get_dmm_trailer(trailer_url: str) -> str:
                                     break
                                 else:
                                     # 其他网络错误、超时等，重试
-                                    signal.add_log(f"🟡 转换后的URL网络错误: {error}，准备重试 ({attempt + 1}/3)...")
+                                    signal.add_log(f"⚠️ 转换后的URL网络错误: {error}，准备重试 ({attempt + 1}/3)...")
                                     if attempt < 2:
                                         await asyncio.sleep(0.5 * (attempt + 1))
                                         continue
@@ -679,7 +680,7 @@ async def get_dmm_trailer(trailer_url: str) -> str:
                                         break
                         except Exception as e:
                             # 异常处理，继续重试
-                            signal.add_log(f"🟡 转换后的URL异常: {e}，准备重试 ({attempt + 1}/3)...")
+                            signal.add_log(f"⚠️ 转换后的URL异常: {e}，准备重试 ({attempt + 1}/3)...")
                             if attempt < 2:
                                 await asyncio.sleep(0.5 * (attempt + 1))
                                 continue
@@ -778,7 +779,7 @@ def ping_host(host_address: str) -> str:
     return (
         f"  ⏱ Ping {int(sum(new_list) / len(new_list))} ms ({len(new_list)}/{count})"
         if new_list
-        else f"  🔴 Ping - ms (0/{count})"
+        else f"  ❌ Ping - ms (0/{count})"
     )
 
 
@@ -823,11 +824,11 @@ def check_version() -> int | None:
                 latest_version = int(str(response.json()["tag_name"]).strip())
                 return latest_version
             except Exception:
-                signal.add_log(f"❌ 获取最新版本失败！{response.text}")
+                signal.show_log_text(f" {ICON_WARN} 检查更新失败: {brief(response.text)}")
                 return None
 
         if last_error:
-            signal.add_log(f"❌ 获取最新版本失败！{last_error}")
+            signal.show_log_text(f" {ICON_WARN} 检查更新失败: {brief(last_error)}")
     return None
 
 
@@ -895,7 +896,7 @@ async def download_file_with_filepath(url: str, file_path: Path, folder_new_path
                 return True
     except Exception:
         pass
-    LogBuffer.log().write(f"\n 🥺 Download failed! {url}")
+    LogBuffer.log().write(f"\n    下载失败: {url}")
     return False
 
 
@@ -910,7 +911,7 @@ async def download_content_with_filepath(url: str, file_path: Path, folder_new_p
         async with manager.acquire_computed() as computed:
             content, error = await computed.async_client.get_content(url)
         if not content:
-            LogBuffer.log().write(f"\n 🥺 Download failed! {url} {error}")
+            LogBuffer.log().write(f"\n    下载失败: {url}（{error}）")
             return False
 
         is_webp = file_path.suffix.lower() == ".jpg" and ".webp" in url.lower()
@@ -931,7 +932,7 @@ async def download_content_with_filepath(url: str, file_path: Path, folder_new_p
     except Exception:
         pass
 
-    LogBuffer.log().write(f"\n 🥺 Download failed! {url}")
+    LogBuffer.log().write(f"\n    下载失败: {url}")
     return False
 
 
@@ -944,23 +945,23 @@ async def download_dmm_extrafanart_with_filepath(url: str, file_path: Path, fold
 
     normalized_url = normalize_media_url(url)
     if _is_invalid_image_redirect_url(normalized_url):
-        LogBuffer.log().write(f"\n 💡 DMM image invalid! {url}")
+        LogBuffer.log().write(f"\n ℹ️ DMM 图片已失效 {url}")
         return False
 
     try:
         async with manager.acquire_computed() as computed:
             response, error = await computed.async_client.request("GET", normalized_url)
         if response is None:
-            LogBuffer.log().write(f"\n 🥺 Download failed! {url} {error}")
+            LogBuffer.log().write(f"\n    下载失败: {url}（{error}）")
             return False
 
         true_url = normalize_media_url(str(response.url))
         if _is_invalid_image_redirect_url(true_url):
-            LogBuffer.log().write(f"\n 💡 DMM image invalid! {true_url}")
+            LogBuffer.log().write(f"\n ℹ️ DMM 图片已失效 {true_url}")
             return False
 
         if not response.content:
-            LogBuffer.log().write(f"\n 🥺 Download failed! {url} empty content")
+            LogBuffer.log().write(f"\n    下载失败: {url}（内容为空）")
             return False
 
         is_webp = file_path.suffix.lower() == ".jpg" and ".webp" in true_url.lower()
@@ -981,7 +982,7 @@ async def download_dmm_extrafanart_with_filepath(url: str, file_path: Path, fold
     except Exception:
         pass
 
-    LogBuffer.log().write(f"\n 🥺 Download failed! {url}")
+    LogBuffer.log().write(f"\n    下载失败: {url}")
     return False
 
 
@@ -1001,5 +1002,5 @@ async def download_extrafanart_task(task: tuple[str, Path, Path, str]) -> bool:
         if await check_pic_async(extrafanart_file_path):
             return True
     else:
-        LogBuffer.log().write(f"\n 💡 {extrafanart_name} download failed! ( {extrafanart_url} )")
+        LogBuffer.log().write(f"\n ⚠️ 剧照下载失败 {extrafanart_name} ({extrafanart_url})")
     return False
