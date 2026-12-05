@@ -913,3 +913,59 @@ def test_empty_result_score_defaults_to_blank():
     """空结果的评分必须是空字符串, 否则无法作为"未取到"的判断依据."""
     assert CrawlerResult.empty().score == ""
     assert CrawlersResult.empty().score == ""
+
+
+class _MywifeFallbackConfig(_FakeConfig):
+    scrape_like = "info"
+    fixed_scraping_type = FixedScrapingType.AUTO
+    website_youma = [Website.MYWIFE, Website.JAVDB]
+    website_wuma = []
+    website_suren = []
+    website_fc2 = []
+    website_oumei = []
+    website_guochan = []
+
+    def get_field_config(self, field: CrawlerResultFields) -> FieldConfig:
+        return FieldConfig(site_prority=[Website.JAVDB])
+
+
+def _mywife_task() -> CrawlTask:
+    task_input = CrawlTask.empty()
+    task_input.number = "MYWIFE-279"
+    task_input.short_number = "MYWIFE-279"
+    task_input.file_path = Path("/media/mywife/MYWIFE-279-LTX.mkv")
+    return task_input
+
+
+def test_mywife_classification_binds_fallback_sites():
+    """舞ワイフ官网只覆盖在架作品, 分类时必须同时给出可回退的通用有码站点。"""
+    classification = classify_scrape_task(_mywife_task(), _MywifeFallbackConfig())
+
+    assert classification.website == Website.MYWIFE
+    assert Website.JAVDB in (classification.fallback_sites or [])
+
+
+@pytest.mark.asyncio
+async def test_fallback_crawlers_retry_general_sites(monkeypatch: pytest.MonkeyPatch):
+    """固定站点失败后要按番号重新搜索, 且不能把指定详情页 URL 带给其它站点。"""
+    monkeypatch.setattr(ManualConfig, "REDUCED_FIELDS", (CrawlerResultFields.TITLE,))
+    provider = _FakeCrawlerProvider({Website.JAVDB: _build_result(Website.JAVDB)})
+    scraper = FileScraper(_MywifeFallbackConfig(), provider)
+    task_input = _mywife_task()
+    task_input.appoint_url = "https://mywife.cc/teigaku/model/no/279"
+    LogBuffer.error().write("舞ワイフ官网无该番号")
+
+    classification = ScrapeClassification(
+        FixedScrapingType.YOUMA,
+        "auto",
+        website=Website.MYWIFE,
+        fallback_sites=[Website.MYWIFE, Website.JAVDB],
+    )
+    result = await scraper._call_fallback_crawlers(task_input, classification)
+
+    assert result is not None
+    assert result.title == "javdb title"
+    # 回退前必须清掉上一个站点的详情页地址, 否则通用站会去解析舞ワイフ的页面
+    assert task_input.appoint_url == ""
+    # 指定站点的失败已被回退消化, 不能留在错误缓冲里冒充本次刮削的失败原因
+    assert LogBuffer.error().get() == ""

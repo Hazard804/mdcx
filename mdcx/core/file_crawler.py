@@ -70,6 +70,10 @@ class ScrapeClassification:
     sites: list[Website] | set[Website] | None = None
     website: Website | None = None
     mosaic: str = ""
+    # 指定站点抓取失败后可以回退的通用站点列表。
+    # 仅用于「专属站只覆盖部分番号」的场景(如 mywife 官网只保留在架作品),
+    # 其它指定站点保持原行为, 避免无谓的多站请求。
+    fallback_sites: list[Website] | set[Website] | None = None
 
 
 def classify_scrape_task(task_input: CrawlTask, config: "Config", use_fixed_type: bool = True) -> ScrapeClassification:
@@ -107,7 +111,11 @@ def classify_scrape_task(task_input: CrawlTask, config: "Config", use_fixed_type
         return ScrapeClassification(FixedScrapingType.AUTO, "auto", website=Website.GETCHU_DMM)
 
     if "mywife" in file_path_str:
-        return ScrapeClassification(FixedScrapingType.YOUMA, "auto", website=Website.MYWIFE)
+        # 舞ワイフ官网只保留在架作品, 且详情页按站内作品主键索引, 老番号必然拿不到数据;
+        # 失败后回退到有码通用站点( javdb 等 ), 否则整条任务直接判失败
+        return ScrapeClassification(
+            FixedScrapingType.YOUMA, "auto", website=Website.MYWIFE, fallback_sites=config.website_youma
+        )
 
     if "FC2" in file_number.upper():
         file_number_1 = re.search(r"\d{5,}", file_number)
@@ -663,6 +671,27 @@ class FileScraper:
 
         return res
 
+    async def _call_fallback_crawlers(
+        self, task_input: CrawlerInput, classification: ScrapeClassification
+    ) -> CrawlersResult | None:
+        """指定站点无结果时, 按同一番号回退到通用站点列表重试."""
+        sites = [site for site in (classification.fallback_sites or []) if site != classification.website]
+        if not sites:
+            return None
+        # 回退必须按番号重新搜索: 指定站点的详情页 URL 不能交给其它站点解析
+        if task_input.appoint_url:
+            task_input.appoint_url = ""
+        LogBuffer.log().write(f"ℹ️ {classification.website.value} 无结果，回退通用站点重新搜索")
+        fallback = ScrapeClassification(classification.scraping_type, "fallback", sites=sites)
+        if self.config.scrape_like == "speed":
+            res = await self._call_speed_crawlers(task_input, fallback)
+        else:
+            res = await self._call_crawlers(task_input, fallback)
+        if res is not None:
+            # 回退成功: 指定站点的失败已被消化, 留在错误缓冲里会冒充本次刮削的失败原因
+            LogBuffer.error().clear()
+        return res
+
     async def _call_speed_crawlers(
         self, task_input: CrawlerInput, classification: ScrapeClassification
     ) -> CrawlersResult | None:
@@ -719,6 +748,8 @@ class FileScraper:
                 mosaic = classification.mosaic
             if classification.website:
                 res = await self._call_specific_crawler(task_input, classification.website)
+                if res is None:
+                    res = await self._call_fallback_crawlers(task_input, classification)
             elif self.config.scrape_like == "speed":
                 res = await self._call_speed_crawlers(task_input, classification)
             else:

@@ -14,8 +14,11 @@ seesaawiki_request_fail_flag = False
 def get_title(html):
     result = html.xpath("//head/title/text()")
     if result:
-        number, title = re.findall(r"(No\.\d*)(.*)", result[0])[0]
-        return number, title.strip()
+        # 官网下架番号时仍然返回 200，只是标题里没有 No. 段（如 "　|セレブクラブ舞ワイフ"），
+        # 这里必须容忍匹配不到，由调用方判定是否命中错误页面
+        if match := re.findall(r"(No\.\d*)(.*)", result[0]):
+            number, title = match[0]
+            return number, title.strip()
     return "", ""
 
 
@@ -89,10 +92,17 @@ class MywifeCrawler(BaseCrawler):
                 if not number_id or "No." not in number_id[0]:
                     continue
                 number_id = number_id[0].replace("No.", "").strip()
-                href = each.xpath("div[@class='wiki-section-body-3']/a/@href")
-                if not href or len(href) < 2:
+                if not number_id.isdigit():
                     continue
-                poster, website = href[0], href[1]
+                # 老番号在官网下架后, wiki 会删掉详情页链接、只保留封面图.
+                # 这类条目仍要收下: 演员与封面可用于日志与补充, 是否有官网地址交给调用方判断.
+                hrefs = [
+                    href for href in each.xpath("div[@class='wiki-section-body-3']/a/@href") if href and href != "#P"
+                ]
+                if not hrefs:
+                    continue
+                poster = hrefs[0]
+                website = hrefs[1] if len(hrefs) > 1 else ""
                 actor = each.xpath("div[@class='wiki-section-body-3']/span/a/text()")
                 if not actor:
                     actor = each.xpath("div[@class='wiki-section-body-3']/a[@rel='nofollow']/text()")
@@ -126,9 +136,10 @@ class MywifeCrawler(BaseCrawler):
         if not key:
             key_match = re.findall(r"\d{3,}", number)
             if key_match:
+                # 注意: /teigaku/model/no/{n} 的 n 是站内作品主键, 不是 No. 番号
+                # (实测 no/2307 -> No.1676, no/2331 -> No.1699), 不能按番号直接拼地址.
+                # 官网地址只能来自 seesaawiki 条目或站内搜索命中.
                 key = key_match[0]
-                if int(key) >= 1450:
-                    real_url = f"{self.base_url}/teigaku/model/no/{key}"
         if not key:
             raise CralwerException(f"番号中未识别到三位及以上数字: {number}")
 
@@ -146,7 +157,7 @@ class MywifeCrawler(BaseCrawler):
                 actor = number_data["actor"]
                 poster = number_data["poster"]
                 real_url = number_data["website"]
-                if "mywife.cc" not in real_url:
+                if real_url and "mywife.cc" not in real_url:
                     web_url = await check_url(real_url, real_url=True)
                     real_url = re.sub(r"\?.*$", "", web_url) if web_url else ""
 
@@ -157,6 +168,10 @@ class MywifeCrawler(BaseCrawler):
                     debug_info = (
                         "seesaawiki.jp 获取数据失败！无法获取真实演员名字！建议更换代理！当前尝试使用官网搜索查询..."
                     )
+            elif not number_data["website"]:
+                debug_info = (
+                    "seesaawiki.jp 有条目但官网详情页链接已失效（该番号可能已下架），当前尝试使用官网搜索查询..."
+                )
             else:
                 debug_info = "track.bannerbridge.net 无法访问！无法快速获取官网详情页地址！建议更换代理！当前尝试使用官网搜索查询..."
             ctx.debug(debug_info)
@@ -181,8 +196,9 @@ class MywifeCrawler(BaseCrawler):
                     raise CralwerException(f"中间页未获取到详情页地址！ {first_url}")
             else:
                 ctx.debug(f"搜索页未获取到匹配数据！ {search_url}")
-                ctx.debug("尝试拼接番号地址")
-                real_url = f"{self.base_url}/teigaku/model/no/{key}"
+                raise CralwerException(
+                    f"舞ワイフ官网与站内搜索均未找到 No.{key}，该番号可能已下架，请尝试指定详情页地址"
+                )
 
         ctx.debug(f"番号地址: {real_url}")
         ctx.debug_info.detail_urls = [real_url]
@@ -192,7 +208,11 @@ class MywifeCrawler(BaseCrawler):
         html_info = etree.fromstring(html_content, etree.HTMLParser())
         number, title = get_title(html_info)
         if not title:
-            raise CralwerException("数据获取失败: 未获取到title！")
+            # 官网对已下架番号仍返回 200, 但只是占位空壳页 (封面 girl/00000/topview.jpg), 标题里没有 No. 段
+            raise CralwerException(f"舞ワイフ官网无 No.{key} 的详情页（页面为空壳，该番号可能已下架）: {real_url}")
+        if number.replace("No.", "").strip().lstrip("0") != key.lstrip("0"):
+            # wiki 的历史链接可能在改版后指向别的作品, 番号对不上时宁可不刮, 避免把别人的演员/封面写进库
+            raise CralwerException(f"舞ワイフ官网详情页番号不符: 期望 No.{key}，实际 {number}（{real_url}）")
         if not actor:
             actor = get_actor(html_info)
         cover_url, trailer = get_cover(html_info)
