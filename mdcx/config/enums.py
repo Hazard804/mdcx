@@ -433,6 +433,18 @@ class MarkType(Enum):
         return ["字幕", "有码", "破解", "流出", "无码", "高清"]
 
 
+class UpscaleTarget(Enum):
+    """超分作用的图片类型。thumb 与 poster 高度可能相同，只能按类型区分而不是按尺寸。"""
+
+    POSTER = "poster"
+    THUMB = "thumb"
+    FANART = "fanart"
+
+    @classmethod
+    def names(cls):
+        return ["封面图", "缩略图", "背景图"]
+
+
 class Switch(Enum):
     # todo 许多配置项不适用 web 应用
     AUTO_START = "auto_start"

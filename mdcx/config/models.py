@@ -29,6 +29,7 @@ from .enums import (
     Switch,
     TagInclude,
     Translator,
+    UpscaleTarget,
     Website,
 )
 from .migrations import migrate_config_data
@@ -627,6 +628,19 @@ class Config(BaseModel):
     mark_pos_sub: str = Field(default="top_left", title="中文字幕水印位置")
     mark_pos_mosaic: str = Field(default="top_right", title="马赛克类型水印位置")
     mark_pos_hd: str = Field(default="bottom_right", title="清晰度水印位置")
+    # endregion
+
+    # region: Upscale Settings
+    upscale_enabled: bool = Field(default=False, title="图片超分")
+    upscale_scale: Literal[2, 3, 4] = Field(default=2, title="超分倍数")
+    upscale_trigger: Literal["size", "height", "either", "both"] = Field(
+        default="either",
+        title="超分触发条件",
+        description="size: 仅按文件大小; height: 仅按高度; either: 任一满足; both: 同时满足.",
+    )
+    upscale_max_kb: int = Field(default=200, ge=10, le=10240, title="文件小于该值时超分（KB）")
+    upscale_max_height: int = Field(default=700, ge=100, le=2000, title="高度小于该值时超分（px）")
+    upscale_targets: list[UpscaleTarget] = Field(default_factory=lambda: [UpscaleTarget.POSTER], title="超分目标")
     # endregion
 
     # region: Network Settings

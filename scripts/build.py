@@ -65,6 +65,9 @@ class BuildManager:
         self.is_windows = self.os == "Windows"
         self.is_linux = self.os == "Linux"
         self.debug = debug
+        # 超分引擎是各平台编译产物, 只打当前平台那一份, 避免白白多带 32MB
+        self.upscale_engine_dir = "upscale/mac" if self.is_mac else "upscale/win"
+        self.upscale_engine_name = "realcugan-ncnn-vulkan.exe" if self.is_windows else "realcugan-ncnn-vulkan"
 
     def run(self):
         """运行构建流程"""
@@ -131,10 +134,16 @@ class BuildManager:
             logger.info(f"\tcreate-dmg 版本: {r}")
 
         logger.info("检查必要文件...")
-        required_files = ["main.py", "mdcx", "resources/Img/MDCx.icns", "resources", "libs"]
+        required_files = ["main.py", "mdcx", "resources/Img/MDCx.icns", "resources", "libs", "upscale"]
         for file_path in required_files:
             if not Path(file_path).exists():
                 raise BuildError(f"文件检查失败: {file_path}")
+
+        # 超分引擎与模型缺一个都会让打包出来的是"能启动但超分永远不可用"的包
+        engine_path = f"{self.upscale_engine_dir}/{self.upscale_engine_name}"
+        for file_path in (engine_path, "upscale/models/models-se"):
+            if not Path(file_path).exists():
+                raise BuildError(f"超分资源缺失: {file_path}")
 
     def _generate_spec(self):
         """生成.spec文件"""
@@ -158,6 +167,12 @@ class BuildManager:
             "resources:resources",
             "--add-data",
             "libs:.",
+            "--add-data",
+            f"{self.upscale_engine_dir}:upscale",
+            "--add-data",
+            "upscale/models:upscale/models",
+            "--add-data",
+            "upscale/LICENSE-real-cugan.txt:upscale",
             "--icon",
             "resources/Img/MDCx.icns",
             "--hidden-import",

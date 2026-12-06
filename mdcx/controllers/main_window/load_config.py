@@ -23,6 +23,7 @@ from mdcx.config.enums import (
     Switch,
     TagInclude,
     Translator,
+    UpscaleTarget,
     Website,
 )
 from mdcx.config.extend import get_movie_path_setting
@@ -893,6 +894,24 @@ def load_config(self: "MyMAinWindow"):
             (self.Ui.radioButton_bottom_right_mosaic, "bottom_right"),
             default=self.Ui.radioButton_top_right_mosaic,
         )
+        # endregion
+
+        # region upscale
+        # 图片超分
+        self.Ui.checkBox_upscale_enabled.setChecked(bool(manager.config.upscale_enabled))
+        self.Ui.comboBox_upscale_trigger.setCurrentIndex(
+            {"either": 0, "both": 1, "size": 2, "height": 3}.get(str(manager.config.upscale_trigger), 0)
+        )
+        self.Ui.spinBox_upscale_max_kb.setValue(int(manager.config.upscale_max_kb))
+        self.Ui.spinBox_upscale_max_height.setValue(int(manager.config.upscale_max_height))
+        self.Ui.comboBox_upscale_scale.setCurrentIndex({2: 0, 3: 1, 4: 2}.get(int(manager.config.upscale_scale), 0))
+        set_checkboxes(
+            manager.config.upscale_targets,
+            (self.Ui.checkBox_upscale_poster, UpscaleTarget.POSTER),
+            (self.Ui.checkBox_upscale_thumb, UpscaleTarget.THUMB),
+            (self.Ui.checkBox_upscale_fanart, UpscaleTarget.FANART),
+        )
+        self.update_upscale_state()
         # endregion
 
         # region network
