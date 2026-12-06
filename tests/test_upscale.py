@@ -30,10 +30,12 @@ def test_hd_image_untouched():
     assert "已是高清图" in skip_reason((3200, 4800), 2048 * 1024, 4, "either", 800, 2000)
 
 
-def test_scale_can_satisfy_higher_floor():
-    # 阈值 1200 时 2 倍不够、3 倍够
-    assert "分辨率过低" in skip_reason((358, 538), 135 * 1024, 2, "height", 200, 1200)
-    assert skip_reason((358, 538), 135 * 1024, 3, "height", 200, 1200) == ""
+def test_large_threshold_does_not_block_upscale():
+    # 高度阈值只决定"哪些图算低分辨率"，不决定"放大到多高"。
+    # 用户把阈值设成 1200 时，358x538 仍应放大到 716，而不是因为 716 < 1200 被拒。
+    assert skip_reason((358, 538), 135 * 1024, 2, "height", 200, 1200) == ""
+    # 放大结果的下一轮必须被「已达标」挡住，否则会一路放大
+    assert "已达标" in skip_reason((716, 1076), 418 * 1024, 2, "height", 200, 1200)
 
 
 @pytest.mark.parametrize(

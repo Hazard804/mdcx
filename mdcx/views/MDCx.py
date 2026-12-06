@@ -10807,7 +10807,7 @@ class Ui_MDCx(object):
         self.checkBox_upscale_poster.setText(_translate("MDCx", "封面图"))
         self.checkBox_upscale_thumb.setText(_translate("MDCx", "缩略图"))
         self.checkBox_upscale_fanart.setText(_translate("MDCx", "背景图"))
-        self.label_upscale_desc.setText(_translate("MDCx", "只处理本次新下载的图片，已有图片不受影响。放大后高度需达到触发阈值，否则跳过，避免反复放大；图上文字可能轻微失真。"))
+        self.label_upscale_desc.setText(_translate("MDCx", "只处理本次新下载的图片，已有图片不受影响。放大后高度需达到 700px，达不到的图会被跳过，避免反复放大；图上文字可能轻微失真。"))
         self.tabWidget.setTabText(self.tabWidget.indexOf(self.tab_4), _translate("MDCx", " 下载 "))
         self.groupBox_8.setTitle(_translate("MDCx", "视频命名规则"))
         self.label_66.setText(_translate("MDCx", "<p\n"

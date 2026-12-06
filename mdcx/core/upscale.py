@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from enum import StrEnum
 from pathlib import Path
 from uuid import uuid4
@@ -314,7 +315,7 @@ def skip_reason(
         details.append(f"高{height}{'<' if by_height else '>='}{max_height}")
         return f"{width}x{height} 不满足触发条件（{'，'.join(details)}）"
 
-    floor = max(max_height, FLOOR_HEIGHT) if trigger != "size" else FLOOR_HEIGHT
+    floor = FLOOR_HEIGHT
     if height >= floor:
         return f"{width}x{height} 已达标（{height} >= {floor}）"
     if height * scale < floor:
@@ -394,6 +395,21 @@ def upscale_one(path: Path, scale: int, gpu: str) -> tuple[UpscaleResult, str]:
     return UpscaleResult.UPSCALED, f"{src_size[0]}x{src_size[1]} → {out_size[0]}x{out_size[1]} ({cost:.2f}s)"
 
 
+def _fingerprint(path: Path) -> tuple[int, int] | None:
+    """文件大小 + 首 64KB 的 CRC，用来判断两张图是不是同一份内容。
+
+    fanart 默认就是 thumb 的副本（core/web.py 的 fanart_download 文档字符串写着「复制thumb为fanart」），
+    不按内容归组就会对同一张图推理两次：白花一倍时间，而且两份结果会因重新编码略有差异。
+    """
+    try:
+        stat = path.stat()
+        with path.open("rb") as f:
+            head = f.read(64 * 1024)
+        return stat.st_size, zlib.crc32(head)
+    except OSError:
+        return None
+
+
 async def upscale_images(paths: list[tuple[Path | None, UpscaleTarget]], log_fn=None) -> dict[str, int]:
     """批量超分入口。paths 为「路径 -> 图片类型」列表，只处理勾选的类型。"""
     log = log_fn or LogBuffer.log().write
@@ -402,7 +418,6 @@ async def upscale_images(paths: list[tuple[Path | None, UpscaleTarget]], log_fn=
         return {}
 
     targets = set(manager.config.upscale_targets)
-    # poster 可能直接复制自 thumb（copy thumb），去重避免同一文件被并发推理两次
     seen: set[Path] = set()
     candidates: list[tuple[Path, UpscaleTarget]] = []
     for path, kind in paths:
@@ -428,9 +443,30 @@ async def upscale_images(paths: list[tuple[Path | None, UpscaleTarget]], log_fn=
     sem = asyncio.Semaphore(WORKER_LIMIT)
     stats: dict[str, int] = {}
 
-    async def one(path: Path, kind: UpscaleTarget) -> None:
+    # 同内容的多份文件（thumb 与其副本 fanart）只推理一次，其余直接复制结果
+    groups: dict[tuple[int, int], list[tuple[Path, UpscaleTarget]]] = {}
+    loose: list[list[tuple[Path, UpscaleTarget]]] = []
+    for item in candidates:
+        fp = _fingerprint(item[0])
+        if fp is None:
+            loose.append([item])
+        else:
+            groups.setdefault(fp, []).append(item)
+    batches = [*groups.values(), *loose]
+
+    async def one(batch: list[tuple[Path, UpscaleTarget]]) -> None:
+        path, kind = batch[0]
         async with sem:
             result, note = await asyncio.to_thread(upscale_one, path, scale, engine_id)
+            reused: list[tuple[Path, UpscaleTarget]] = []
+            if result is UpscaleResult.UPSCALED:
+                for twin_path, twin_kind in batch[1:]:
+                    try:
+                        shutil.copy2(path, twin_path)
+                    except OSError:
+                        continue
+                    reused.append((twin_path, twin_kind))
+
         stats[result.value] = stats.get(result.value, 0) + 1
         label = TARGET_LABELS.get(kind, "图片")
         if result is UpscaleResult.UPSCALED:
@@ -439,8 +475,12 @@ async def upscale_images(paths: list[tuple[Path | None, UpscaleTarget]], log_fn=
             log(f"\n {ICON_WARN} {label}超分失败，保留原图: {note}")
         else:
             log(f"\n {ICON_SKIP} {label}超分跳过: {note}")
+        for twin_path, twin_kind in reused:
+            stats[UpscaleResult.UPSCALED.value] += 1
+            twin_label = TARGET_LABELS.get(twin_kind, "图片")
+            log(f"\n {ICON_SUCCESS} {twin_label}超分: 与{label}同一张图，直接复用结果")
 
-    await asyncio.gather(*(one(path, kind) for path, kind in candidates))
+    await asyncio.gather(*(one(batch) for batch in batches))
 
     upscaled = stats.get(UpscaleResult.UPSCALED.value, 0)
     skipped = stats.get(UpscaleResult.SKIPPED.value, 0)
