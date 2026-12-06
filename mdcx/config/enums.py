@@ -541,6 +541,7 @@ class Website(Enum):
     JAVLIBRARY = "javlibrary"
     JAVRATE = "javrate"
     KIN8 = "kin8"
+    LIBREDMM = "libredmm"
     LOVE6 = "love6"
     LULUBAR = "lulubar"
     MADOUQU = "madouqu"

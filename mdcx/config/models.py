@@ -151,6 +151,7 @@ DEFAULT_FIELD_SITE_PRIORITY = [
     Website.JAVRATE,
     Website.AVFAN,
     Website.JAVARCHIVE,
+    Website.LIBREDMM,
 ]
 
 
@@ -368,6 +369,7 @@ class Config(BaseModel):
             Website.JAVRATE,
             Website.AVFAN,
             Website.JAVARCHIVE,
+            Website.LIBREDMM,
         ],
         title="有码网站源",
     )

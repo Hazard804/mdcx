@@ -156,6 +156,7 @@ uv run pytest tests/crawlers
 - `javrate`
 - `avfan`
 - `javarchive`
+- `libredmm`
 
 ## 已下线站点
 

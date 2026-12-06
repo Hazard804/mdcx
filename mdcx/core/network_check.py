@@ -65,6 +65,8 @@ SPECIAL_CHECK_PATHS: dict[Website, str] = {
     Website.JAVBUS: "/FSDSS-660",
     Website.JAVLIBRARY: "/cn/?v=javme2j2tu",
     Website.KIN8: "/moviepages/3681/index.html",
+    # libredmm 首页只是 SPA 空壳(固定 200), 真正要检测的是数据接口
+    Website.LIBREDMM: "/api/v1/movies?limit=1",
 }
 
 DEFAULT_SITE_URLS: dict[Website, str] = {

@@ -498,6 +498,7 @@ class ManualConfig:
         "javrate": Website.JAVRATE,
         "avfan": Website.AVFAN,
         "javarchive": Website.JAVARCHIVE,
+        "libredmm": Website.LIBREDMM,
         "mdtv": Website.MDTV,
         "mdpjzip": Website.MDTV,
         "madouqu": Website.MADOUQU,

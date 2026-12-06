@@ -57,6 +57,7 @@ from .javdb_new import JavdbCrawler
 from .javlibrary import JavlibraryCrawler
 from .javrate import JavrateCrawler
 from .kin8 import Kin8Crawler
+from .libredmm import LibredmmCrawler
 from .lulubar import LulubarCrawler
 from .madouqu import MadouquCrawler
 from .mdtv import MdtvCrawler
@@ -89,6 +90,7 @@ register_crawler(AvsoxCrawler)
 register_crawler(CnmdbCrawler)
 register_crawler(HscangkuCrawler)
 register_crawler(Kin8Crawler)
+register_crawler(LibredmmCrawler)
 register_crawler(LulubarCrawler)
 register_crawler(XcityCrawler)
 register_crawler(GigaCrawler)
