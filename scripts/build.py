@@ -67,7 +67,7 @@ class BuildManager:
         self.debug = debug
         # 超分引擎是各平台编译产物, 只打当前平台那一份, 避免白白多带 32MB
         self.upscale_engine_dir = "upscale/mac" if self.is_mac else "upscale/win"
-        self.upscale_engine_name = "realcugan-ncnn-vulkan.exe" if self.is_windows else "realcugan-ncnn-vulkan"
+        self.upscale_engine_name = "srmd-ncnn-vulkan.exe" if self.is_windows else "srmd-ncnn-vulkan"
 
     def run(self):
         """运行构建流程"""
@@ -141,7 +141,7 @@ class BuildManager:
 
         # 超分引擎与模型缺一个都会让打包出来的是"能启动但超分永远不可用"的包
         engine_path = f"{self.upscale_engine_dir}/{self.upscale_engine_name}"
-        for file_path in (engine_path, "upscale/models/models-se"):
+        for file_path in (engine_path, "upscale/models/models-srmd"):
             if not Path(file_path).exists():
                 raise BuildError(f"超分资源缺失: {file_path}")
 
@@ -172,7 +172,7 @@ class BuildManager:
             "--add-data",
             "upscale/models:upscale/models",
             "--add-data",
-            "upscale/LICENSE-real-cugan.txt:upscale",
+            "upscale/LICENSE-srmd.txt:upscale",
             "--icon",
             "resources/Img/MDCx.icns",
             "--hidden-import",

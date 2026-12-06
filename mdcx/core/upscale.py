@@ -1,11 +1,16 @@
 """低分辨率图片超分：判定、推理、校验与回退。
 
-引擎使用 realcugan-ncnn-vulkan（ncnn + Vulkan，macOS 上经 MoltenVK 走 Metal），
+引擎使用 srmd-ncnn-vulkan（ncnn + Vulkan，macOS 上经 MoltenVK 走 Metal），
 随安装包分发到 ``upscale/`` 目录，首次使用时复制到用户数据目录再执行：
 
 - Windows 的 onefile 会把资源解压到临时目录，直接执行即可，但统一走副本可以复用探测结果；
 - macOS 的 .app 里文件即使有执行位也不允许改权限，改动会破坏 bundle 签名，
   因此必须复制到 bundle 外部（``userdata/upscale``）后再 ``chmod``。
+
+选型依据（DMM 800x538 原图做 GT、缩一半后比较）：srmd `-n 3` 的 PSNR 26.46dB / SSIM 0.9232，
+高于 Real-CUGAN（24.13 / 0.8678）、Real-ESRGAN（23.56 / 0.8466）、SwinIR-M GAN（23.90 / 0.8884）、
+RealSR（23.6 / 0.87）。原因是封面属于「JPEG 块效应 + 轻度模糊」的真实退化，是 srmd 的训练目标；
+而 GAN 类模型按 4x 感知损失训练，在 2x 下会为了锐度破坏结构。
 
 超分是破坏性且不可逆的操作（每轮都会重新编码一次），所以幂等由尺寸水位保证：
 只有「一次放大就能跨过水位」的图片才会被处理，处理完必然达到水位，下次必然跳过。
@@ -37,14 +42,15 @@ from ..models.log_buffer import LogBuffer
 from ..models.log_style import ICON_INFO, ICON_SKIP, ICON_SUCCESS, ICON_WARN, brief
 from ..utils import get_used_time
 
-ENGINE_NAME = "realcugan-ncnn-vulkan"
+ENGINE_NAME = "srmd-ncnn-vulkan"
 # 变化时会让用户数据目录里的引擎副本整体重拷一次
-ENGINE_VERSION = "20220728-n0"
-MODEL_DIR_NAME = "models-se"
-# realcugan 用 -n 选降噪等级, 等级决定加载哪个权重文件: -1=conservative, 0=no-denoise, 1~3=denoise。
-# 这里固定 -n 0, 对应 no-denoise 权重: 实测对封面这类重压缩 JPEG 效果最好, 又能保住文字笔画。
-MODEL_VARIANT = "no-denoise"
-NOISE_LEVEL = "0"
+ENGINE_VERSION = "20220728-srmd"
+MODEL_DIR_NAME = "models-srmd"
+# srmd 的 -n 是"退化等级", 不是降噪强度: -1/0 走 srmdnf(noise-free) 权重, 1~10 走 srmd 权重。
+# 取 3(=默认) 是 GT 基准里的最优点: 封面是重压缩 JPEG, 需要模型知道"输入已带块效应"。
+NOISE_LEVEL = "3"
+# -n 决定加载哪套权重, 文件名前缀随之变化
+MODEL_VARIANT = "srmdnf" if NOISE_LEVEL in ("-1", "0") else "srmd"
 
 # 单图推理超时。实测 358x538 在独显上 0.7s、纯 CPU 2.3s，留足低配机器的余量。
 ENGINE_TIMEOUT = 120.0
@@ -153,11 +159,14 @@ def _prepare_engine() -> tuple[Path | None, Path | None, str]:
 
         if need_copy:
             try:
-                # 副本与包内版本不一致时整体重拷，避免半个引擎留下
+                # 副本与包内版本不一致时整体重拷，避免半个引擎留下；
+                # 模型目录整个清掉而不只是当前引擎的目录——换引擎后旧模型会变成纯垃圾
+                # （realcugan 的 models-se 曾残留 2.5MB），这里统一归零
                 if target_engine_dir.exists():
                     shutil.rmtree(target_engine_dir, ignore_errors=True)
-                if target_models_dir.exists():
-                    shutil.rmtree(target_models_dir, ignore_errors=True)
+                models_root = target_root / "models"
+                if models_root.exists():
+                    shutil.rmtree(models_root, ignore_errors=True)
                 target_engine_dir.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(bundled_engine, target_engine)
                 # Windows 引擎依赖同目录的 vcomp140.dll；源码运行时它躺在平台子目录里
@@ -194,8 +203,8 @@ def _run_engine(
 ) -> tuple[int, str]:
     """调用引擎推理。返回 (返回码, 末行输出)。
 
-    ``-m`` 必须给绝对路径: realcugan 会把相对路径拼在「可执行文件所在目录」后面,
-    与进程 cwd 无关, 传相对路径会去 engine/models-se 下找模型而失败。
+    ``-m`` 必须给绝对路径: ncnn-vulkan 系列会把相对路径拼在「可执行文件所在目录」后面,
+    与进程 cwd 无关, 传相对路径会去 engine/models-srmd 下找模型而失败。
     """
     args = [
         str(engine),
@@ -229,7 +238,8 @@ def _run_engine(
 
 
 def _model_weight(models_dir: Path, scale: int) -> Path:
-    return models_dir / f"up{scale}x-{MODEL_VARIANT}.bin"
+    """srmd 的权重文件名是 `srmd_x2.bin` / `srmdnf_x2.bin`，由 -n 决定用哪套。"""
+    return models_dir / f"{MODEL_VARIANT}_x{scale}.bin"
 
 
 def probe_engine() -> tuple[bool, str]:
@@ -247,7 +257,7 @@ def probe_engine() -> tuple[bool, str]:
         engine, models_dir, error = _prepare_engine()
         if engine is None or models_dir is None:
             return False, error
-        missing = _model_weight(models_dir, 2)
+        missing = _model_weight(models_dir, SCALE)
         if not missing.is_file():
             return False, f"缺少超分模型 {missing.name}"
 
@@ -258,7 +268,7 @@ def probe_engine() -> tuple[bool, str]:
         code = -3
         try:
             Image.new("RGB", (64, 64), (120, 80, 60)).save(src)
-            code, note = _run_engine(engine, models_dir, src, dst, 2, "0", timeout=30)
+            code, note = _run_engine(engine, models_dir, src, dst, SCALE, "0", timeout=30)
             ok = code == 0 and dst.is_file()
         except Exception as e:
             note = brief(e)
