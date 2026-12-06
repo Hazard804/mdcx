@@ -9,6 +9,10 @@
 
 超分是破坏性且不可逆的操作（每轮都会重新编码一次），所以幂等由尺寸水位保证：
 只有「一次放大就能跨过水位」的图片才会被处理，处理完必然达到水位，下次必然跳过。
+
+倍数与阈值固定为内部策略，不对用户暴露：实测 2 倍是画质拐点（3 倍以上边际收益低、
+体积翻倍），700px 是 Emby 海报墙与 1080p 电视都能吃下的水位。用户只需要决定
+「要不要开」和「管哪几种图」。
 """
 
 import asyncio
@@ -51,6 +55,9 @@ WORKER_LIMIT = 2
 HD_EDGE_LIMIT = 2800
 # 超分结果至少要到这个高度，否则放大没有意义，且下一轮还会被重新选中。
 FLOOR_HEIGHT = 700
+# 固定 2 倍：358x538 的裁剪封面 -> 716x1076，文字笔画明显变干净且不会出现过度锐化；
+# 3 倍以上只是尺寸更大，细节是编出来的，单张体积还会翻到 0.6~1MB。
+SCALE = 2
 
 
 class UpscaleResult(StrEnum):
@@ -62,7 +69,6 @@ class UpscaleResult(StrEnum):
 TARGET_LABELS = {
     UpscaleTarget.POSTER: "封面图",
     UpscaleTarget.THUMB: "缩略图",
-    UpscaleTarget.FANART: "背景图",
 }
 
 
@@ -269,61 +275,31 @@ def probe_engine() -> tuple[bool, str]:
 
 
 def _config_gate() -> str:
-    """把配置换算成判定参数，返回错误说明（空表示配置可用）。"""
+    """检查开关与目标，返回错误说明（空表示可以继续）。"""
     if not manager.config.upscale_enabled:
         return "未启用图片超分"
-    scale = int(manager.config.upscale_scale)
-    if scale not in (2, 3, 4):
-        return f"超分倍数 {scale} 不支持"
     if not manager.config.upscale_targets:
         return "未选择超分目标"
     return ""
 
 
-def skip_reason(
-    size: tuple[int, int],
-    file_size: int,
-    scale: int,
-    trigger: str,
-    max_kb: int,
-    max_height: int,
-) -> str:
+def skip_reason(size: tuple[int, int]) -> str:
     """返回跳过原因，空字符串表示应当超分。
 
-    判定顺序：高清上限 -> 用户条件 -> 已达标 -> 倍数过低。
-
-    幂等由两条共同保证：结果高度必然 >= 水位，所以第二轮会被「已达标」挡住，
-    或者在结果已经高于阈值时根本不再满足触发条件。只靠"低于阈值就放大"会
-    147->294->588->1176 每轮重编码一次。
+    幂等由两条共同保证：结果高度必然 >= FLOOR_HEIGHT，所以第二轮会被「已达标」挡住；
+    而 2 倍都跨不过水位的极小图直接放弃，避免 147->294->588 这类无意义的链式放大。
     """
     width, height = size
     if max(width, height) >= HD_EDGE_LIMIT:
         return f"{width}x{height} 已是高清图"
-
-    by_size = file_size < max_kb * 1024
-    by_height = height < max_height
-    if trigger == "size":
-        matched = by_size
-    elif trigger == "height":
-        matched = by_height
-    elif trigger == "both":
-        matched = by_size and by_height
-    else:
-        matched = by_size or by_height
-    if not matched:
-        details = [f"{file_size // 1024}KB{'<' if by_size else '>='}{max_kb}KB"]
-        details.append(f"高{height}{'<' if by_height else '>='}{max_height}")
-        return f"{width}x{height} 不满足触发条件（{'，'.join(details)}）"
-
-    floor = FLOOR_HEIGHT
-    if height >= floor:
-        return f"{width}x{height} 已达标（{height} >= {floor}）"
-    if height * scale < floor:
-        return f"{width}x{height} 分辨率过低，{scale} 倍后 {height * scale} 仍不足 {floor}"
+    if height >= FLOOR_HEIGHT:
+        return f"{width}x{height} 已达 {FLOOR_HEIGHT}px"
+    if height * SCALE < FLOOR_HEIGHT:
+        return f"{width}x{height} 分辨率过低，{SCALE} 倍后仍不足 {FLOOR_HEIGHT}px"
     return ""
 
 
-def upscale_one(path: Path, scale: int, gpu: str) -> tuple[UpscaleResult, str]:
+def upscale_one(path: Path, gpu: str) -> tuple[UpscaleResult, str]:
     """处理单张图片：判定 → 推理 → 校验 → 原子替换 → 失败回退。"""
     try:
         with Image.open(path) as img:
@@ -332,27 +308,15 @@ def upscale_one(path: Path, scale: int, gpu: str) -> tuple[UpscaleResult, str]:
     except Exception as e:
         return UpscaleResult.FAILED, f"图片损坏（{brief(e)}）"
 
-    try:
-        file_size = path.stat().st_size
-    except OSError:
-        file_size = 0
-
-    reason = skip_reason(
-        src_size,
-        file_size,
-        scale,
-        str(manager.config.upscale_trigger),
-        int(manager.config.upscale_max_kb),
-        int(manager.config.upscale_max_height),
-    )
+    reason = skip_reason(src_size)
     if reason:
         return UpscaleResult.SKIPPED, reason
 
     engine, models_dir, error = _prepare_engine()
     if engine is None or models_dir is None:
         return UpscaleResult.FAILED, error
-    if not _model_weight(models_dir, scale).is_file():
-        return UpscaleResult.FAILED, f"缺少 {scale} 倍超分模型"
+    if not _model_weight(models_dir, SCALE).is_file():
+        return UpscaleResult.FAILED, f"缺少 {SCALE} 倍超分模型"
 
     tmp_dir = resources.u("upscale/tmp")
     tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -361,7 +325,7 @@ def upscale_one(path: Path, scale: int, gpu: str) -> tuple[UpscaleResult, str]:
     tmp_jpg = path.with_suffix(".[SR].jpg")
 
     start_time = time.time()
-    code, note = _run_engine(engine, models_dir, path, tmp_png, scale, gpu)
+    code, note = _run_engine(engine, models_dir, path, tmp_png, SCALE, gpu)
     cost = get_used_time(start_time)
     if code != 0 or not tmp_png.is_file():
         tmp_png.unlink(missing_ok=True)
@@ -370,7 +334,7 @@ def upscale_one(path: Path, scale: int, gpu: str) -> tuple[UpscaleResult, str]:
     try:
         with Image.open(tmp_png) as img:
             out_size = img.size
-            expect_w, expect_h = src_size[0] * scale, src_size[1] * scale
+            expect_w, expect_h = src_size[0] * SCALE, src_size[1] * SCALE
             # ncnn 的 tile 边界可能带来 1~2 px 差异
             if abs(out_size[0] - expect_w) > 2 or abs(out_size[1] - expect_h) > 2:
                 return UpscaleResult.FAILED, f"输出尺寸异常 {out_size[0]}x{out_size[1]}"
@@ -439,11 +403,10 @@ async def upscale_images(paths: list[tuple[Path | None, UpscaleTarget]], log_fn=
         log(f"\n {ICON_WARN} 图片超分跳过：{engine_id}")
         return {}
 
-    scale = int(manager.config.upscale_scale)
     sem = asyncio.Semaphore(WORKER_LIMIT)
     stats: dict[str, int] = {}
 
-    # 同内容的多份文件（thumb 与其副本 fanart）只推理一次，其余直接复制结果
+    # 同内容的多份文件（poster 由 thumb 复制、或 thumb 与其副本）只推理一次，其余直接复制结果
     groups: dict[tuple[int, int], list[tuple[Path, UpscaleTarget]]] = {}
     loose: list[list[tuple[Path, UpscaleTarget]]] = []
     for item in candidates:
@@ -457,7 +420,7 @@ async def upscale_images(paths: list[tuple[Path | None, UpscaleTarget]], log_fn=
     async def one(batch: list[tuple[Path, UpscaleTarget]]) -> None:
         path, kind = batch[0]
         async with sem:
-            result, note = await asyncio.to_thread(upscale_one, path, scale, engine_id)
+            result, note = await asyncio.to_thread(upscale_one, path, engine_id)
             reused: list[tuple[Path, UpscaleTarget]] = []
             if result is UpscaleResult.UPSCALED:
                 for twin_path, twin_kind in batch[1:]:

@@ -631,15 +631,9 @@ class Config(BaseModel):
     # endregion
 
     # region: Upscale Settings
+    # 放大倍数、触发阈值等均由 core/upscale.py 内部按画质最优固定，不对外暴露：
+    # 普通用户无法判断"设 200KB 还是 700px"，多一个旋钮只会多一种配置错误。
     upscale_enabled: bool = Field(default=False, title="图片超分")
-    upscale_scale: Literal[2, 3, 4] = Field(default=2, title="超分倍数")
-    upscale_trigger: Literal["size", "height", "either", "both"] = Field(
-        default="either",
-        title="超分触发条件",
-        description="size: 仅按文件大小; height: 仅按高度; either: 任一满足; both: 同时满足.",
-    )
-    upscale_max_kb: int = Field(default=200, ge=10, le=10240, title="文件小于该值时超分（KB）")
-    upscale_max_height: int = Field(default=700, ge=100, le=2000, title="高度小于该值时超分（px）")
     upscale_targets: list[UpscaleTarget] = Field(default_factory=lambda: [UpscaleTarget.POSTER], title="超分目标")
     # endregion
 

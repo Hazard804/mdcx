@@ -911,11 +911,11 @@ class Scraper:
             await pic_some_deal(res.number, thumb_final_path, fanart_final_path)
 
             # 低分辨率图片超分: 必须放在加水印之前, 否则水印图标会被一起放大变糊
+            # fanart 恒为 thumb 的副本, 不在超分目标里, 避免同一张图被处理两次
             await upscale_images(
                 [
                     (other.poster_path, UpscaleTarget.POSTER),
                     (other.thumb_path, UpscaleTarget.THUMB),
-                    (other.fanart_path, UpscaleTarget.FANART),
                 ],
                 LogBuffer.log().write,
             )

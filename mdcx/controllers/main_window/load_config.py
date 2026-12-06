@@ -897,19 +897,12 @@ def load_config(self: "MyMAinWindow"):
         # endregion
 
         # region upscale
-        # 图片超分
+        # 图片超分：倍数与阈值由内部固定，界面只保留开关与作用范围
         self.Ui.checkBox_upscale_enabled.setChecked(bool(manager.config.upscale_enabled))
-        self.Ui.comboBox_upscale_trigger.setCurrentIndex(
-            {"either": 0, "both": 1, "size": 2, "height": 3}.get(str(manager.config.upscale_trigger), 0)
-        )
-        self.Ui.spinBox_upscale_max_kb.setValue(int(manager.config.upscale_max_kb))
-        self.Ui.spinBox_upscale_max_height.setValue(int(manager.config.upscale_max_height))
-        self.Ui.comboBox_upscale_scale.setCurrentIndex({2: 0, 3: 1, 4: 2}.get(int(manager.config.upscale_scale), 0))
         set_checkboxes(
             manager.config.upscale_targets,
             (self.Ui.checkBox_upscale_poster, UpscaleTarget.POSTER),
             (self.Ui.checkBox_upscale_thumb, UpscaleTarget.THUMB),
-            (self.Ui.checkBox_upscale_fanart, UpscaleTarget.FANART),
         )
         self.update_upscale_state()
         # endregion

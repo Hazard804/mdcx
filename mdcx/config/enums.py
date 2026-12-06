@@ -434,15 +434,18 @@ class MarkType(Enum):
 
 
 class UpscaleTarget(Enum):
-    """超分作用的图片类型。thumb 与 poster 高度可能相同，只能按类型区分而不是按尺寸。"""
+    """超分作用的图片类型。thumb 与 poster 高度可能相同，只能按类型区分而不是按尺寸。
+
+    不含 fanart: 背景图恒为缩略图的副本（core/web.py 的 fanart_download 直接复制 thumb），
+    单独列出只会让同一张图被处理两次，没有独立意义。
+    """
 
     POSTER = "poster"
     THUMB = "thumb"
-    FANART = "fanart"
 
     @classmethod
     def names(cls):
-        return ["封面图", "缩略图", "背景图"]
+        return ["封面图", "缩略图"]
 
 
 class Switch(Enum):

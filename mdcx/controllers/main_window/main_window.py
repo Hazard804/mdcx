@@ -2211,23 +2211,12 @@ class MyMAinWindow(QMainWindow):
         self.Ui.checkBox_field_priority_try_all_images.setEnabled(self.Ui.radioButton_scrape_info.isChecked())
 
     def update_upscale_state(self, *_args):
-        """超分开关关闭时禁用其余参数，避免用户改完参数以为已经生效。"""
+        """超分开关关闭时禁用作用范围，避免用户勾完以为已经生效。"""
         enabled = self.Ui.checkBox_upscale_enabled.isChecked()
         for widget in (
-            self.Ui.label_upscale_trigger,
-            self.Ui.comboBox_upscale_trigger,
-            self.Ui.label_upscale_kb,
-            self.Ui.spinBox_upscale_max_kb,
-            self.Ui.label_upscale_kb_unit,
-            self.Ui.label_upscale_scale,
-            self.Ui.comboBox_upscale_scale,
-            self.Ui.label_upscale_height,
-            self.Ui.spinBox_upscale_max_height,
-            self.Ui.label_upscale_height_unit,
             self.Ui.label_upscale_targets,
             self.Ui.checkBox_upscale_poster,
             self.Ui.checkBox_upscale_thumb,
-            self.Ui.checkBox_upscale_fanart,
         ):
             widget.setEnabled(enabled)
 

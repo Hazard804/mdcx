@@ -929,10 +929,6 @@
   "mark_pos_mosaic": "top_right",
   "mark_pos_hd": "bottom_right",
   "upscale_enabled": false,
-  "upscale_scale": 2,
-  "upscale_trigger": "either",
-  "upscale_max_kb": 200,
-  "upscale_max_height": 700,
   "upscale_targets": [
     "poster"
   ],
