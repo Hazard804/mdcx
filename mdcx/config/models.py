@@ -10,6 +10,7 @@ from pydantic.fields import FieldInfo
 
 from ..gen.field_enums import CrawlerResultFields
 from ..manual import ManualConfig
+from ..utils.secret import normalize_api_key, normalize_model_id
 from .enums import (
     CDChar,
     CleanAction,
@@ -89,6 +90,22 @@ class TranslateConfig(BaseModel):
     def model_post_init(self, context) -> None:
         if self.llm_max_req_sec <= 0:
             self.llm_max_req_sec = 1
+
+    @field_validator("baidu_appid", "baidu_key", "deepl_key", "llm_key", mode="before")
+    @classmethod
+    def _normalize_key(cls, value: object) -> object:
+        """把粘贴带入的换行/引号/`Bearer ` 前缀归一成标准密钥形态.
+
+        密钥里残留的 \\n 会让 httpx 拒绝构造请求头, 报
+        `LocalProtocolError: Illegal header value b'Bearer sk-...\\n'`, 表面却显示为连接失败.
+        """
+        return normalize_api_key(value) if isinstance(value, str) else value
+
+    @field_validator("llm_model", "deeplx_url", mode="before")
+    @classmethod
+    def _normalize_token(cls, value: object) -> object:
+        """模型 ID 与 DeepLX 地址同样只保留单行有效字符."""
+        return normalize_model_id(value) if isinstance(value, str) else value
 
 
 class SiteConfig(BaseModel):

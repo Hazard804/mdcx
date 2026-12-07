@@ -11,6 +11,8 @@ from httpx import AsyncClient, Timeout, TimeoutException
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
+from .utils.secret import normalize_api_key
+
 
 class LLMErrorKind(StrEnum):
     """LLM 请求失败的分类, 用于区分"只是慢"和"真的失败", 并决定是否可以重试."""
@@ -138,8 +140,22 @@ class LLMError(Exception):
 
 
 def _exception_detail(exc: Exception) -> str:
-    text = str(exc).strip().replace("\n", " ")
-    return text[:200] if len(text) > 200 else text
+    """展开异常因果链, 避免 SDK 的 "Connection error." 把底层原因(DNS/端口/代理)完全掩盖.
+
+    只取 str(exc) 时, openai SDK 的 APIConnectionError 文案固定为 "Connection error.",
+    真正有用的 httpx.ConnectError(detail) 被 __cause__ 吞掉, 用户无法判断是代理不通还是 DNS 失败.
+    """
+    parts: list[str] = []
+    cur: BaseException | None = exc
+    while cur is not None and len(parts) < 4:
+        text = str(cur).strip().replace("\n", " ")
+        if text:
+            item = f"{type(cur).__name__}: {text}" if parts else text
+            if item not in parts:
+                parts.append(item)
+        cur = cur.__cause__ or cur.__context__
+    text = " ← ".join(parts)
+    return text[:300] if len(text) > 300 else text
 
 
 def classify_llm_exception(exc: Exception, *, elapsed: float = 0.0, partial_chars: int = 0) -> LLMError:
@@ -209,12 +225,19 @@ class LLMClient:
         timeout: Timeout,
         rate: tuple[float, float],
     ):
+        # 兜底归一化: 密钥/地址里混入换行、引号或 `Bearer ` 前缀会让 httpx 直接抛
+        # LocalProtocolError(非法请求头), 日志只显示"网络连接失败", 极易误判成代理问题.
+        api_key = normalize_api_key(api_key)
+        base_url = base_url.strip()
         self.client = AsyncOpenAI(
             api_key=api_key,
             base_url=base_url,
             # 关闭 SDK 内部重试, 统一由 ask() 按错误类型决定是否重试, 避免一次超时被放大成多次重发
             max_retries=0,
-            http_client=AsyncClient(proxy=proxy, verify=False, timeout=timeout, follow_redirects=True),
+            # trust_env=False: 代理只认配置里的开关, 不再读 HTTP(S)_PROXY / ALL_PROXY / NO_PROXY.
+            # 默认 True 时环境变量会覆盖显式 proxy, 或把目标域名踢成直连, 表现为"代理软件里看不到请求"
+            # 但日志只报 Connection error.
+            http_client=AsyncClient(proxy=proxy, verify=False, trust_env=False, timeout=timeout, follow_redirects=True),
             timeout=timeout,
         )
         # 保留基准超时配置, 重试时按倍数放大
