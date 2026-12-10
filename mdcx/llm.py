@@ -25,6 +25,7 @@ class LLMErrorKind(StrEnum):
     NETWORK = "network"  # 网络连接失败
     EMPTY = "empty"  # 请求成功但未返回有效内容
     CONTENT_FILTER = "content_filter"  # 内容审核拦截: 重试无意义
+    REFUSAL = "refusal"  # 模型有返回内容, 但内容是拒答说明(非译文)
     UNKNOWN = "unknown"
 
 
@@ -100,6 +101,9 @@ class LLMError(Exception):
         if self.kind in (LLMErrorKind.AUTH, LLMErrorKind.CONTENT_FILTER, LLMErrorKind.RATE_LIMIT):
             # 鉴权/内容审核/限流与流式本身无关, 换普通请求不会得到不同结果
             return False
+        if self.kind is LLMErrorKind.REFUSAL:
+            # 拒答说明是完整正文, 与流式无关; 这里返回 False 以免把拒答误当流式故障而降级
+            return False
         detail = self.detail.lower()
         return any(hint in detail for hint in _STREAM_UNSUPPORTED_HINTS)
 
@@ -122,6 +126,9 @@ class LLMError(Exception):
             return f"LLM 请求被拒绝({self.status}): {self.detail}" if self.detail else "LLM 请求被拒绝"
         if self.kind is LLMErrorKind.EMPTY:
             return f"LLM 未返回有效内容: {self.detail}" if self.detail else "LLM 未返回有效内容"
+        if self.kind is LLMErrorKind.REFUSAL:
+            # 拒答是"成功拿到正文但正文不是译文", 与网络/超时无关, 提示词需换措辞
+            return f"LLM 拒绝翻译: {self.detail}" if self.detail else "LLM 拒绝翻译"
         if self.kind is LLMErrorKind.CONTENT_FILTER:
             # 内容审核拦截重试无效, 需要直接告知用户换模型/服务商或调整提示词
             status = f"({self.status})" if self.status else ""
@@ -389,11 +396,16 @@ class LLMClient:
         stream = await self.client.chat.completions.create(**kwargs, stream=True)
         next_progress_log = self.PROGRESS_LOG_INTERVAL
         reasoning_chars = 0
+        # 记录结束原因: 部分服务端以 content_filter 结束流式响应, 正文会被截断甚至为空
+        finish_reason: str | None = None
         try:
             async for chunk in stream:
                 if not chunk.choices:
                     continue
-                delta = chunk.choices[0].delta
+                choice = chunk.choices[0]
+                if choice.finish_reason:
+                    finish_reason = choice.finish_reason
+                delta = choice.delta
                 # 部分服务端忽略关闭思考参数时仍会输出 reasoning; 统计长度便于区分"在思考"与"卡死"
                 reasoning = getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None)
                 if reasoning:
@@ -412,6 +424,14 @@ class LLMClient:
             with contextlib.suppress(Exception):
                 await stream.close()
         text = "".join(partial)
+        if finish_reason == "content_filter":
+            # 审核中断时正文通常被截断, 继续使用会写出半句译文; 按内容审核处理, 由上层换引擎
+            raise LLMError(
+                LLMErrorKind.CONTENT_FILTER,
+                f"流式输出被内容审核中断, 已接收 {len(text)} 字",
+                elapsed=time.monotonic() - started,
+                partial_chars=len(text),
+            )
         return _clean_and_validate_text(
             text,
             elapsed=time.monotonic() - started,
@@ -445,9 +465,20 @@ class LLMClient:
             chat = await self.client.chat.completions.create(**kwargs)
             text = chat.choices[0].message.content if chat.choices else None
             if chat.choices:
-                message = chat.choices[0].message
+                choice = chat.choices[0]
+                message = choice.message
                 reasoning = getattr(message, "reasoning_content", None) or getattr(message, "reasoning", None)
                 reasoning_chars = len(reasoning) if reasoning else 0
+                # OpenAI 兼容接口把"模型拒答"单独放在 refusal 字段, content 可能为空;
+                # 把它当正文交给上层, 才能走拒翻识别与重试, 而不是被当成空响应
+                if not text:
+                    text = getattr(message, "refusal", None)
+                if choice.finish_reason == "content_filter" and not (text or "").strip():
+                    raise LLMError(
+                        LLMErrorKind.CONTENT_FILTER,
+                        "模型因内容审核中止, 未返回正文",
+                        elapsed=time.monotonic() - started,
+                    )
         except Exception as e:
             raise classify_llm_exception(
                 e,
