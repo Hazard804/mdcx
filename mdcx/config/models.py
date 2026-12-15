@@ -352,6 +352,7 @@ class Config(BaseModel):
     )
     amazon_skip_poster_size_precheck: bool = Field(default=False, title="跳过前置 Poster 大小校验")
     amazon_strict_pic_verify: bool = Field(default=False, title="严格校验 Amazon 图片")
+    amazon_jubei_search: bool = Field(default=False, title="启用 Jubei 辅助搜索 Amazon（需日本节点）")
     scrape_like: Literal["info", "speed", "single"] = Field(default="info", title="刮削模式")  # speed, info, single
     field_priority_try_all_images: bool = Field(default=False, title="字段优先时尝试所有图片")
     # endregion

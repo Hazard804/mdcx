@@ -415,6 +415,9 @@ def save_config(self: "MyMAinWindow"):
     manager.config.amazon_strict_pic_verify = (
         self.Ui.checkBox_amazon_big_pic.isChecked() and self.Ui.checkBox_amazon_strict_pic_verify.isChecked()
     )
+    manager.config.amazon_jubei_search = (
+        self.Ui.checkBox_amazon_big_pic.isChecked() and self.Ui.checkBox_amazon_jubei_search.isChecked()
+    )
     # endregion
 
     # region name

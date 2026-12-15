@@ -19,7 +19,40 @@ from ..config.manager import manager
 from ..models.log_buffer import LogBuffer
 from ..models.types import CrawlersResult
 from ..utils import convert_half, convert_half_keep_separators
+from .jubei import JubeiSearchItem, longest_jubei_segment, search_jubei
 from .media_resource import MediaResourceContext
+
+
+def _extract_amazon_detail_main_image_url(html: etree._Element) -> str:
+    img_nodes = html.xpath('//img[@id="landingImage"]')
+    raw_url = ""
+    if img_nodes:
+        node = img_nodes[0]
+        raw_url = str(node.get("data-old-hires") or "").strip()
+        if not raw_url:
+            dynamic_image = str(node.get("data-a-dynamic-image") or "").strip()
+            urls = re.findall(r"https://[^\"\\]+", dynamic_image)
+            if urls:
+                raw_url = urls[0]
+    if not raw_url:
+        og_urls = html.xpath('//meta[@property="og:image"]/@content')
+        raw_url = str(og_urls[0]).strip() if og_urls else ""
+    if not raw_url:
+        return ""
+    return re.sub(r"\._[A-Z0-9_,]+(?=\.(?:jpg|jpeg|png|webp)$)", "", raw_url, flags=re.I)
+
+
+def _is_amazon_age_warning_page(html_content: str) -> bool:
+    """判断详情页是否为 Amazon 成人内容年龄确认页。
+
+    年龄确认页没有商品主图（landingImage），会拦住详情字段解析；此时改用
+    black-curtain 入口重试。日文/中文页面文案不同，同时检查常见明文提示。
+    """
+    if not html_content:
+        return False
+    if "警告:アダルトコンテンツ" in html_content or "警告：アダルトコンテンツ" in html_content:
+        return True
+    return "アダルトコンテンツ" in html_content and "landingImage" not in html_content
 
 
 def _set_amazon_match_state(result: CrawlersResult, *, is_hard: bool, reason: str, url: str = "") -> None:
@@ -1227,6 +1260,7 @@ async def get_big_pic_by_amazon(
         quick_number_match: bool,
         target_barcode: str = "",
         barcode_search_rank: int = 0,
+        source: str = "",
     ) -> dict[str, object]:
         return {
             "url": url,
@@ -1246,6 +1280,7 @@ async def get_big_pic_by_amazon(
             "target_barcode": target_barcode,
             "barcode_search_rank": barcode_search_rank,
             "width": 0,
+            "source": source,
         }
 
     async def enrich_candidate(candidate: dict[str, object]):
@@ -1253,10 +1288,26 @@ async def get_big_pic_by_amazon(
             candidate["detail_checked"] = True
             return
         success, html_detail = await get_amazon_data(str(candidate["detail_url"]))
+        if success and html_detail and _is_amazon_age_warning_page(html_detail):
+            detail_asin = re.search(r"/dp/([^/?&#]+)", str(candidate["detail_url"]))
+            if detail_asin:
+                detail_page_asin = detail_asin.group(1)
+                LogBuffer.log().write(
+                    f"\n 🔎 Amazon 详情页触发年龄确认：改用 black-curtain 入口重试 {detail_page_asin}"
+                )
+                age_gate_url = (
+                    "https://www.amazon.co.jp/black-curtain/save-eligibility/black-curtain?returnUrl=/dp/"
+                    + detail_page_asin
+                    + "&ref=nb_sb_noss"
+                )
+                success, html_detail = await get_amazon_data(age_gate_url)
         candidate["detail_checked"] = True
         if not success or not html_detail:
             return
         html = etree.fromstring(html_detail, etree.HTMLParser())
+        detail_main_image = _extract_amazon_detail_main_image_url(html)
+        if detail_main_image and not str(candidate.get("url") or "").strip():
+            candidate["url"] = detail_main_image
         detail_actor_names: list[str] = []
         for each_xpath in [
             '//span[contains(@class, "author")]/a/text()',
@@ -1283,6 +1334,8 @@ async def get_big_pic_by_amazon(
                 float(candidate["title_confidence"]),
                 get_best_title_confidence(detail_title),
             )
+            if candidate.get("source") == "jubei":
+                candidate["pic_title"] = detail_title
         detail_blob = " ".join(detail_actor_names + detail_texts)
         detail_barcodes = tuple(sorted(_extract_labeled_amazon_barcodes(detail_blob)))
         candidate["detail_actor_count"] = len(detail_actor_names)
@@ -1442,6 +1495,202 @@ async def get_big_pic_by_amazon(
             return "all_actors"
         return "soft"
 
+    jubei_detail_fetch_count = 0
+    jubei_detail_fetch_limit = 3
+    jubei_query_count = 0
+    jubei_query_limit = 4
+    jubei_tried_queries: set[str] = set()
+
+    def merge_candidate_into_pool(pool: dict[str, dict[str, object]], candidate: dict[str, object]):
+        detail_key = build_candidate_key(str(candidate.get("detail_url", "")), str(candidate.get("url", "")))
+        existing = pool.get(detail_key)
+        if existing is None:
+            pool[detail_key] = candidate
+            return candidate
+        if not str(existing.get("url") or "").strip() and candidate.get("url"):
+            existing["url"] = candidate["url"]
+        existing["title_confidence"] = max(float(existing["title_confidence"]), float(candidate["title_confidence"]))
+        existing["media_priority"] = max(int(existing["media_priority"]), int(candidate["media_priority"]))
+        existing["quick_actor_matches"] = max(
+            int(existing["quick_actor_matches"]), int(candidate["quick_actor_matches"])
+        )
+        existing["detail_actor_matches"] = max(
+            int(existing["detail_actor_matches"]), int(candidate["detail_actor_matches"])
+        )
+        existing["detail_actor_count"] = max(int(existing["detail_actor_count"]), int(candidate["detail_actor_count"]))
+        existing["quick_number_match"] = bool(existing["quick_number_match"] or candidate["quick_number_match"])
+        existing["detail_number_match"] = bool(existing["detail_number_match"] or candidate["detail_number_match"])
+        existing["detail_barcode_match"] = bool(existing["detail_barcode_match"] or candidate["detail_barcode_match"])
+        existing["detail_checked"] = bool(existing["detail_checked"] or candidate["detail_checked"])
+        existing_barcodes = tuple(existing.get("detail_barcodes", ()))
+        candidate_barcodes = tuple(candidate.get("detail_barcodes", ()))
+        if candidate_barcodes:
+            existing["detail_barcodes"] = tuple(sorted(set(existing_barcodes) | set(candidate_barcodes)))
+        if candidate.get("target_barcode") and not existing.get("target_barcode"):
+            existing["target_barcode"] = candidate["target_barcode"]
+        if candidate.get("source") == "jubei" and not existing.get("source"):
+            existing["source"] = "jubei"
+        return existing
+
+    async def prepare_jubei_candidate(
+        item: JubeiSearchItem,
+        *,
+        target_barcode: str = "",
+        barcode_search_rank: int = 0,
+    ) -> dict[str, object] | None:
+        nonlocal jubei_detail_fetch_count
+        if not re.fullmatch(r"[A-Z0-9]{10}", item.asin or "", flags=re.I):
+            return None
+        if jubei_detail_fetch_count >= jubei_detail_fetch_limit:
+            return None
+        media = re.sub(r"\s+", " ", item.media or "").strip()
+        if media and not is_supported_pic_ver(media):
+            return None
+        detail_url = f"https://www.amazon.co.jp/dp/{item.asin}"
+        candidate = create_candidate(
+            url="",
+            detail_url=detail_url,
+            pic_title=item.title,
+            pic_ver=media,
+            media_priority=get_media_priority(media),
+            title_confidence=get_best_title_confidence(item.title),
+            quick_actor_matches=count_actor_group_matches(f"{item.title} {item.actors}"),
+            quick_number_match=text_has_target_number(f"{item.title} {item.actors}"),
+            target_barcode=target_barcode,
+            barcode_search_rank=barcode_search_rank,
+            source="jubei",
+        )
+        jubei_detail_fetch_count += 1
+        await enrich_candidate(candidate)
+        if not str(candidate.get("url") or "").strip():
+            return None
+        return candidate
+
+    def rank_jubei_items(
+        items: list[JubeiSearchItem], *, barcode_mode: bool = False, collect_threshold: float = 0.58
+    ) -> list[JubeiSearchItem]:
+        if barcode_mode:
+            return [item for item in items if re.fullmatch(r"[A-Z0-9]{10}", item.asin or "", flags=re.I)][:2]
+        ranked: list[tuple[int, int, float, int, JubeiSearchItem]] = []
+        for index, item in enumerate(items):
+            if not re.fullmatch(r"[A-Z0-9]{10}", item.asin or "", flags=re.I):
+                continue
+            confidence = get_best_title_confidence(item.title)
+            actor_matches = count_actor_group_matches(f"{item.title} {item.actors}")
+            number_match = text_has_target_number(f"{item.title} {item.actors}")
+            if confidence < collect_threshold and actor_matches == 0 and not number_match:
+                continue
+            ranked.append(
+                (
+                    1 if confidence >= collect_threshold else 0,
+                    actor_matches,
+                    confidence,
+                    -index,
+                    item,
+                )
+            )
+        ranked.sort(reverse=True)
+        return [item for *_, item in ranked[:2]]
+
+    async def try_jubei_title_query(query_text: str, pool: dict[str, dict[str, object]], *, query_kind: str) -> str:
+        nonlocal jubei_query_count
+        if not manager.config.amazon_jubei_search:
+            return ""
+        query_text = re.sub(r"\s+", " ", query_text or "").strip()
+        if not query_text or query_text in jubei_tried_queries:
+            return ""
+        if jubei_detail_fetch_count >= jubei_detail_fetch_limit:
+            return ""
+        if jubei_query_count >= jubei_query_limit:
+            return ""
+        jubei_tried_queries.add(query_text)
+        jubei_query_count += 1
+        collect_threshold = 0.45 if text_has_target_number(query_text) else 0.58
+        items = await search_jubei(query_text)
+        if items is None:
+            return ""
+        query_candidates = rank_jubei_items(items, collect_threshold=collect_threshold)
+        # 主查询无结果/无有效候选时，尝试最长有效片段（遮罩符号/标点会导致整句查不到）
+        if (
+            (not items or not query_candidates)
+            and (segment := longest_jubei_segment(query_text))
+            and segment not in jubei_tried_queries
+        ):
+            if jubei_query_count < jubei_query_limit and jubei_detail_fetch_count < jubei_detail_fetch_limit:
+                jubei_tried_queries.add(segment)
+                jubei_query_count += 1
+                items = await search_jubei(segment)
+                if items:
+                    query_candidates = rank_jubei_items(items, collect_threshold=collect_threshold)
+                    query_text = segment
+        if not items:
+            return ""
+        LogBuffer.log().write(
+            f"\n 🔎 Jubei {query_kind}搜索：关键词({query_text}) 命中 {len(items)} 条，预筛 {len(query_candidates)} 条"
+        )
+        for item in query_candidates:
+            candidate = await prepare_jubei_candidate(item)
+            if candidate is None:
+                continue
+            if not is_candidate_acceptable(candidate):
+                continue
+            width, _ = await _get_image_size(str(candidate["url"]), media_context)
+            candidate["width"] = width or 0
+            if not is_hd_candidate_width(int(candidate["width"])):
+                merge_candidate_into_pool(pool, candidate)
+                continue
+            candidate_is_hard = candidate_is_hard_match(candidate)
+            if verify is not None and not await verify(str(candidate["url"]), candidate_is_hard):
+                LogBuffer.log().write("\n ⚠️ Jubei 候选图片校验未通过：继续尝试")
+                continue
+            LogBuffer.log().write(
+                f"\n ✅ Amazon命中（Jubei 辅助）：ASIN({item.asin}) 标题置信度({float(candidate['title_confidence']):.2f}) "
+                f"番号命中({candidate_number_match(candidate)}) "
+                f"演员命中({candidate_actor_match_count(candidate)}/{expected_actor_count or 0}) "
+                f"介质({candidate['pic_ver'] or 'unknown'}) 标题({candidate['pic_title']})"
+            )
+            _set_amazon_match_state(
+                result,
+                is_hard=candidate_is_hard,
+                reason=candidate_match_reason(candidate),
+                url=str(candidate["url"]),
+            )
+            result.amazon_match_verified = verify is not None
+            return str(candidate["url"])
+        return ""
+
+    async def try_jubei_barcode_query(barcode: str, barcode_rank: int) -> str:
+        if not manager.config.amazon_jubei_search:
+            return ""
+        if jubei_detail_fetch_count >= jubei_detail_fetch_limit:
+            return ""
+        items = await search_jubei(barcode)
+        if not items:
+            return ""
+        LogBuffer.log().write(f"\n 🔎 Jubei 条码快查：EAN/JAN({barcode}) 命中 {len(items)} 条候选")
+        for item in rank_jubei_items(items, barcode_mode=True):
+            candidate = await prepare_jubei_candidate(item, target_barcode=barcode, barcode_search_rank=barcode_rank)
+            if candidate is None or not bool(candidate.get("detail_barcode_match")):
+                continue
+            width, _ = await _get_image_size(str(candidate["url"]), media_context)
+            candidate["width"] = width or 0
+            if is_hd_candidate_width(int(candidate["width"])):
+                LogBuffer.log().write(
+                    f"\n ✅ Amazon条码快路径命中（Jubei 辅助）：EAN/JAN({barcode}) ASIN({item.asin}) "
+                    f"介质({candidate['pic_ver'] or 'unknown'}) 标题({candidate['pic_title']})"
+                )
+                _set_amazon_match_state(result, is_hard=True, reason="barcode", url=str(candidate["url"]))
+                return str(candidate["url"])
+            result.poster = str(candidate["url"])
+            result.poster_from = "Amazon"
+            _set_amazon_match_state(result, is_hard=True, reason="barcode", url=str(candidate["url"]))
+            LogBuffer.log().write(
+                f"\n ⚠️ Amazon条码快路径命中低清图（Jubei 辅助）：EAN/JAN({barcode}) ASIN({item.asin}) "
+                f"介质({candidate['pic_ver'] or 'unknown'}) 标题({candidate['pic_title']})"
+            )
+            return ""
+        return ""
+
     def barcode_candidate_sort_key(
         candidate: dict[str, object],
     ) -> tuple[int, int, int, int, int, int, float, int, int]:
@@ -1478,6 +1727,11 @@ async def get_big_pic_by_amazon(
             LogBuffer.log().write(
                 f"\n 🔎 Amazon条码快路径：开始搜索 EAN/JAN[{barcode_index}/{total_barcodes}] {barcode}"
             )
+            if manager.config.amazon_jubei_search:
+                if hd_pic_url := await try_jubei_barcode_query(barcode, barcode_index):
+                    return hd_pic_url
+                if result.poster_from == "Amazon":
+                    return ""
             success, html_search = await search_amazon(barcode)
             if not success or not html_search or is_no_result(html_search):
                 LogBuffer.log().write(f"\n ⚠️ Amazon 条码快路径未命中：搜索无结果 {barcode}")
@@ -1641,9 +1895,15 @@ async def get_big_pic_by_amazon(
         return hd_pic_url
 
     candidate_pool: dict[str, dict[str, object]] = {}
+    if manager.config.amazon_jubei_search and result.number:
+        if hd_pic_url := await try_jubei_title_query(result.number, candidate_pool, query_kind="番号"):
+            return hd_pic_url
     query_index = 0
     while query_index < len(search_queue):
         current_title, current_series, is_initial_query = search_queue[query_index]
+        if manager.config.amazon_jubei_search and jubei_query_count < jubei_query_limit:
+            if hd_pic_url := await try_jubei_title_query(current_title, candidate_pool, query_kind="标题"):
+                return hd_pic_url
         success, html_search = await search_amazon(current_title)
 
         if not success or (is_initial_query and is_no_result(html_search)):

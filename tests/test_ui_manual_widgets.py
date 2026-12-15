@@ -97,6 +97,15 @@ def test_every_referenced_widget_exists(ui):
     )
 
 
+def test_amazon_jubei_checkbox_is_wired(ui):
+    """Amazon 下载组的 Jubei 辅助开关: 文本与布局容器都属于界面契约。"""
+    checkbox = ui.checkBox_amazon_jubei_search
+    assert checkbox.text() == "启用 Jubei 辅助搜索 Amazon"
+    assert ui.label_amazon_jubei_search.text() == "需日本节点，按番号/标题先定位 ASIN"
+    assert ui.horizontalLayoutWidget_71.parent() is ui.groupBox_52
+    assert ui.groupBox_52.geometry().height() >= 216
+
+
 def test_skip_failed_files_checkbox_is_wired(ui):
     """跳过失败文件的开关: 文本与布局位置都属于界面契约。"""
     checkbox = ui.checkBox_skip_failed_files

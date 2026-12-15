@@ -142,6 +142,7 @@
   ],
   "amazon_skip_poster_size_precheck": false,
   "amazon_strict_pic_verify": false,
+  "amazon_jubei_search": false,
   "scrape_like": "info",
   "field_priority_try_all_images": false,
   "website_single": "fc2",

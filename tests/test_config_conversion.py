@@ -242,6 +242,16 @@ def test_old_config_gets_default_amazon_strict_pic_verify():
     assert config.field_priority_try_all_images is False
 
 
+def test_old_config_gets_default_amazon_jubei_search():
+    """jubei 辅助搜索默认关闭：旧配置缺少该字段时按 False 加载。"""
+    data = {"config_version": 1}
+
+    Config.update(data)
+    config = Config.model_validate(data)
+
+    assert config.amazon_jubei_search is False
+
+
 def test_old_config_gets_default_skip_failed_files():
     """#126: 旧配置没有 skip_failed_files 时按默认值开启加载。"""
     data = {"config_version": 1}
@@ -297,6 +307,7 @@ def test_default_config_template_is_valid_json_and_matches_current_model():
     assert config.failed_output_folder == "D:\\Media\\Input\\failed"
     assert config.amazon_skip_poster_size_precheck is False
     assert config.amazon_strict_pic_verify is False
+    assert config.amazon_jubei_search is False
     assert config.field_priority_try_all_images is False
     assert config.website_youma == Config().website_youma
     assert config.get_field_config(CrawlerResultFields.TITLE).site_prority == DEFAULT_FIELD_SITE_PRIORITY
