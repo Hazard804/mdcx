@@ -16,6 +16,8 @@ from ..signals import signal
 from .base import BaseCrawler, CralwerException, CrawlerData
 
 SEARCH_FIRST_RESULT_ID_XPATH = "/html/body/div/div/main/div/div[2]/div[2]/div/div/div[1]/div[1]/div[1]/div"
+WORK_RESULT_ID_PATTERN = re.compile(r"^[^\s/?#]+$")
+SEARCH_RESULT_HREF_PATTERN = re.compile(r"^/works/(?!date(?:/|$)|recent(?:/|$))[^/?#]+$")
 
 
 class AvbaseCrawler(BaseCrawler):
@@ -40,34 +42,62 @@ class AvbaseCrawler(BaseCrawler):
             raise CralwerException("番号为空")
         return f"{self.base_url}/works?q={quote(number)}"
 
+    @staticmethod
+    def _load_next_data(html: Selector) -> dict[str, Any]:
+        next_data_text = html.xpath('//script[@id="__NEXT_DATA__"]/text()').get(default="")
+        if not next_data_text:
+            raise CralwerException("详情页缺少 __NEXT_DATA__")
+        try:
+            next_data = json.loads(next_data_text)
+        except json.JSONDecodeError as error:
+            raise CralwerException(f"__NEXT_DATA__ 解析失败: {error}") from error
+        if not isinstance(next_data, dict):
+            raise CralwerException("__NEXT_DATA__ 格式无效")
+        return next_data
+
+    def _work_detail_url(self, result_id: str) -> str:
+        return f"{self.base_url}/works/{quote(result_id, safe=':')}"
+
     @override
     async def _parse_search_page(self, ctx, html: Selector, search_url: str) -> list[str] | str | None:
         first_result_id = html.xpath(f"normalize-space({SEARCH_FIRST_RESULT_ID_XPATH})").get(default="").strip()
-        if first_result_id and ":" in first_result_id:
-            detail_url = f"{self.base_url}/works/{first_result_id}"
+        if first_result_id and WORK_RESULT_ID_PATTERN.fullmatch(first_result_id):
+            detail_url = self._work_detail_url(first_result_id)
             ctx.debug(f"通过固定 XPath 命中首个结果 ID: {first_result_id}")
             return [detail_url]
 
-        href = html.xpath(
-            '(//a[starts-with(@href, "/works/") and not(starts-with(@href, "/works/date"))])[1]/@href'
-        ).get(default="")
-        if href:
-            detail_url = urljoin(self.base_url, href)
-            ctx.debug(f"固定 XPath 未命中，回退到首个作品链接: {detail_url}")
-            return [detail_url]
+        # 页面结构变动时固定 XPath 会落空，优先读取嵌入式数据中的首个搜索结果。
+        try:
+            next_data = self._load_next_data(html)
+        except CralwerException:
+            next_data = {}
+        works = ((next_data.get("props") or {}).get("pageProps") or {}).get("works") or []
+        for work in works:
+            if not isinstance(work, dict):
+                continue
+            work_id = str(work.get("work_id") or "").strip()
+            prefix = str(work.get("prefix") or "").strip()
+            if not work_id:
+                continue
+            result_id = f"{prefix}:{work_id}" if prefix else work_id
+            if WORK_RESULT_ID_PATTERN.fullmatch(result_id):
+                detail_url = self._work_detail_url(result_id)
+                ctx.debug(f"通过 __NEXT_DATA__ 命中首个结果 ID: {result_id}")
+                return [detail_url]
+
+        # 最后回退到首个作品链接，排除导航里的 /works/recent 与 /works/date。
+        for href in html.xpath('//a[starts-with(@href, "/works/")]/@href').getall():
+            href_text = str(href).strip()
+            if SEARCH_RESULT_HREF_PATTERN.fullmatch(href_text):
+                detail_url = urljoin(self.base_url, href_text)
+                ctx.debug(f"固定 XPath 未命中，回退到首个作品链接: {detail_url}")
+                return [detail_url]
 
         return None
 
     @override
     async def _parse_detail_page(self, ctx, html: Selector, detail_url: str) -> CrawlerData | None:
-        next_data_text = html.xpath('//script[@id="__NEXT_DATA__"]/text()').get(default="")
-        if not next_data_text:
-            raise CralwerException("详情页缺少 __NEXT_DATA__")
-
-        try:
-            next_data = json.loads(next_data_text)
-        except json.JSONDecodeError as error:
-            raise CralwerException(f"__NEXT_DATA__ 解析失败: {error}") from error
+        next_data = self._load_next_data(html)
 
         work = ((next_data.get("props") or {}).get("pageProps") or {}).get("work") or {}
         if not work:
@@ -95,10 +125,10 @@ class AvbaseCrawler(BaseCrawler):
         publisher = self._extract_nested_name(product, "label")
         series = self._extract_nested_name(product, "series")
 
-        thumb = self._to_absolute_url(product.get("image_url") or "")
+        thumb = self._to_absolute_url(product.get("image_url") or product.get("thumbnail_url") or "")
         poster = self._to_poster_url(thumb)
         extrafanart, extrafanart_product = self._collect_extrafanart(products, product)
-        trailer = self._to_absolute_url(product.get("trailer_url") or "")
+        trailer = self._to_absolute_url(product.get("sample_movie_url") or product.get("trailer_url") or "")
 
         if products:
             picked_product_id = str(product.get("product_id") or "")
