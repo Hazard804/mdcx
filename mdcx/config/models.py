@@ -169,6 +169,7 @@ DEFAULT_FIELD_SITE_PRIORITY = [
     Website.AVFAN,
     Website.JAVARCHIVE,
     Website.LIBREDMM,
+    Website.AVWIKIDB,
 ]
 
 
@@ -388,6 +389,7 @@ class Config(BaseModel):
             Website.AVFAN,
             Website.JAVARCHIVE,
             Website.LIBREDMM,
+            Website.AVWIKIDB,
         ],
         title="有码网站源",
     )
@@ -412,6 +414,7 @@ class Config(BaseModel):
             Website.DMM,
             Website.AVBASE,
             Website.MMTV,
+            Website.AVWIKIDB,
         ],
         title="素人网站源",
     )

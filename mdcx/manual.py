@@ -497,6 +497,7 @@ class ManualConfig:
         "javlibrary": Website.JAVLIBRARY,
         "javrate": Website.JAVRATE,
         "avfan": Website.AVFAN,
+        "avwikidb": Website.AVWIKIDB,
         "javarchive": Website.JAVARCHIVE,
         "libredmm": Website.LIBREDMM,
         "mdtv": Website.MDTV,

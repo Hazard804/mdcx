@@ -3,6 +3,7 @@ from . import (
     avbase_new,
     avfan,
     avsox,
+    avwikidb,
     cableav,
     caribbeancom,
     cnmdb,
@@ -29,6 +30,7 @@ from .airav_cc import AiravCcCrawler
 from .avbase_new import AvbaseCrawler
 from .avfan import AvfanCrawler
 from .avsox import AvsoxCrawler
+from .avwikidb import AvwikidbCrawler
 from .base import get_crawler, get_registered_crawler_sites, register_crawler
 from .cableav import CableavCrawler
 from .caribbeancom import CaribbeancomCrawler, CaribbeancomprCrawler
@@ -73,6 +75,7 @@ register_crawler(DmmCrawler)
 register_crawler(JavdbCrawler)
 register_crawler(javdbapi.JavdbApiCrawler)
 register_crawler(AvbaseCrawler)
+register_crawler(AvwikidbCrawler)
 register_crawler(AvfanCrawler)
 register_crawler(missav.MissavCrawler)
 register_crawler(CaribbeancomCrawler)

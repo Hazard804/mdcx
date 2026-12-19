@@ -157,6 +157,7 @@ def test_config_default_site_priorities_follow_current_frontend_defaults():
         Website.AVFAN,
         Website.JAVARCHIVE,
         Website.LIBREDMM,
+        Website.AVWIKIDB,
     ]
     assert config.website_wuma == [
         Website.MISSAV,
@@ -175,6 +176,7 @@ def test_config_default_site_priorities_follow_current_frontend_defaults():
         Website.DMM,
         Website.AVBASE,
         Website.MMTV,
+        Website.AVWIKIDB,
     ]
     assert config.website_fc2 == [Website.FC2, Website.MMTV, Website.FC2HUB, Website.FC2CLUB, Website.JAVARCHIVE]
     assert config.website_oumei == [Website.THEPORNDB]
@@ -198,6 +200,7 @@ def test_config_default_site_priorities_follow_current_frontend_defaults():
         Website.AVFAN,
         Website.JAVARCHIVE,
         Website.LIBREDMM,
+        Website.AVWIKIDB,
     ]
     assert config.get_type_field_config(FixedScrapingType.FC2, CrawlerResultFields.TITLE).site_prority == [
         Website.MMTV,

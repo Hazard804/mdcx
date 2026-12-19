@@ -510,6 +510,7 @@ class SuffixSort(Enum):
 class Website(Enum):
     AVBASE = "avbase"
     AVFAN = "avfan"
+    AVWIKIDB = "avwikidb"
     AIRAV = "airav"
     AIRAV_CC = "airav_cc"
     AVSEX = "avsex"

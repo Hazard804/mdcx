@@ -157,6 +157,7 @@ uv run pytest tests/crawlers
 - `avfan`
 - `javarchive`
 - `libredmm`
+- `avwikidb`
 
 ## 已下线站点
 
