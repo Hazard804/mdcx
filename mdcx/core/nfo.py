@@ -31,6 +31,12 @@ def get_external_id_tag_name(site: Website | str) -> str:
     return f"{site_name or 'site'}id"
 
 
+def _western_number_base(number: str) -> str:
+    """取欧美唯一番号的基础部分（如 EvilAngel.26.11.09.ChloeAmour -> EvilAngel.26.11.09）."""
+    match = re.match(r"^(?P<base>.+?\.\d{2}\.\d{2}\.\d{2})(?:\.[^.]+)?$", (number or "").strip())
+    return match.group("base") if match else ""
+
+
 def _strip_number_prefix(text: str, number: str) -> str:
     """
     剥离标题开头的番号前缀, 将 NFO 的 title(模板产物) 还原为纯标题.
@@ -169,6 +175,9 @@ async def write_nfo(file_info: FileInfo, data: CrawlersResult, nfo_file: Path, o
     cover = data.thumb
     directors = data.directors
     number = data.number
+    # 标题类文本使用基础番号（欧美同站同日多作品时仍显示原有的「系列.日期」样式），
+    # <num> 仍写唯一番号保证读取/整理时能稳定还原
+    display_number = getattr(data, "base_number", "") or number
     poster = data.poster
     runtime = data.runtime
     trailer = data.trailer
@@ -244,8 +253,8 @@ async def write_nfo(file_info: FileInfo, data: CrawlersResult, nfo_file: Path, o
 
         # 输出原标题
         if NfoInclude.ORIGINALTITLE in nfo_include_new:
-            if number != title:
-                write_text_element(code, "originaltitle", number + " " + originaltitle)
+            if display_number != title:
+                write_text_element(code, "originaltitle", display_number + " " + originaltitle)
             else:
                 write_text_element(code, "originaltitle", originaltitle)
 
@@ -253,10 +262,10 @@ async def write_nfo(file_info: FileInfo, data: CrawlersResult, nfo_file: Path, o
         if NfoInclude.SORTTITLE in nfo_include_new:
             if cd_part:
                 originaltitle += " " + cd_part[1:].upper()
-            if number != title:
-                write_text_element(code, "sorttitle", number + " " + originaltitle)
+            if display_number != title:
+                write_text_element(code, "sorttitle", display_number + " " + originaltitle)
             else:
-                write_text_element(code, "sorttitle", number)
+                write_text_element(code, "sorttitle", display_number)
 
         # 输出国家和分级
         country = data.country
@@ -439,7 +448,14 @@ async def get_nfo_data(file_path: Path, movie_number: str) -> tuple[CrawlersResu
         number = movie_number
     letters = get_number_letters(number)
     title = _strip_number_prefix(title, number)
+    # 欧美标题模板使用基础番号展示（如 [EvilAngel.26.11.09]标题），<num> 保存唯一番号，
+    # 读取时需要再按基础番号剥离一次，避免反复整理时标题前缀不断叠加
+    base_number = _western_number_base(number)
+    if base_number and base_number != number:
+        title = _strip_number_prefix(title, base_number)
     originaltitle = _strip_number_prefix(originaltitle, number)
+    if base_number and base_number != number:
+        originaltitle = _strip_number_prefix(originaltitle, base_number)
     originaltitle_amazon = originaltitle
     if originaltitle:
         for key, value in ManualConfig.SPECIAL_WORD.items():

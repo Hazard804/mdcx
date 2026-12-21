@@ -83,6 +83,20 @@ def test_site_number_overrides_fallback_filename():
     assert number == "BrazzersExxtra.24.12.05"
 
 
+def test_auto_flow_uses_site_number_and_keeps_base_number():
+    """自动分类聚合路径同样要把站点番号带入结果，并保留基础番号供标题模板展示."""
+    result = _crawler_result("EvilAngel.26.11.09.ChloeAmourDpThreesome")
+    result.base_number = "EvilAngel.26.11.09"
+    task = _crawl_task("Evilangel.26.11.09")
+    task.file_path = Path("D:/movies/EVILANGEL.26.11.09.CHLOE.AMOUR.4K.mp4")
+    task.mosaic = ""
+    scraper = FileScraper(manager.config, _FakeCrawlerProvider(_FakeCrawler(result, True)))
+    crawled = asyncio.run(scraper._crawl(task, None))
+    assert crawled is not None
+    assert crawled.number == "EvilAngel.26.11.09.ChloeAmourDpThreesome"
+    assert crawled.base_number == "EvilAngel.26.11.09"
+
+
 def test_site_number_ignored_for_regular_crawlers():
     """默认爬虫仍以文件名识别出的番号为权威值, 避免番号漂移."""
     number = _run_crawl(_crawler_result("ABC-123"), False, _crawl_task("ABC-123"))

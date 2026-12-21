@@ -99,6 +99,7 @@ async def test_theporndb_crawler_reads_scene_detail_url():
     assert res.data is not None
     assert res.data.source == "theporndb"
     assert res.data.number == "SeriesA.26.04.03.TestScene"
+    assert res.data.base_number == "SeriesA.26.04.03"
     assert res.data.title == "scenes title"
     assert res.data.actors == ["Actor A"]
     assert res.data.all_actors == ["Actor A", "Actor B"]

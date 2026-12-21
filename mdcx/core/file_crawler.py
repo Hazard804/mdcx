@@ -509,6 +509,19 @@ class FileScraper:
         if len(all_res) == 0:
             return None
 
+        # 站点返回的番号（配合巢状字段聚合结果，供 prefer_site_number 覆盖文件名番号）：
+        # 非 prefer 站点最终仍会沿用文件名番号，但这里保留原始值与来源供判断
+        for site in type_sites:
+            site_result = next(
+                (data for (key_site, _), data in all_res.items() if key_site == site and data.number),
+                None,
+            )
+            if site_result is not None:
+                reduced.number = site_result.number
+                reduced.base_number = getattr(site_result, "base_number", "")
+                reduced.field_sources[CrawlerResultFields.NUMBER] = site.value
+                break
+
         if use_type_field_config and hasattr(self.config, "get_type_field_config"):
             poster_priority_config = self.config.get_type_field_config(
                 classification.scraping_type, CrawlerResultFields.POSTER

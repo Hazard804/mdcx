@@ -123,6 +123,18 @@ def test_get_file_number_keeps_japanese_numbers_with_dates_in_name(raw_number, e
     assert get_file_number(raw_number, []) == expected_number
 
 
+def test_nfo_title_prefix_strips_base_western_number():
+    from mdcx.core.nfo import _strip_number_prefix, _western_number_base
+
+    number = "EvilAngel.26.11.09.ChloeAmourDpThreesome"
+    base = _western_number_base(number)
+    assert base == "EvilAngel.26.11.09"
+    title = _strip_number_prefix("[EvilAngel.26.11.09]Chloe Amour DP Threesome", number)
+    title = _strip_number_prefix(title, base)
+    assert title == "Chloe Amour DP Threesome"
+    assert _western_number_base("ABC-123") == ""
+
+
 @pytest.mark.parametrize(
     ("path", "expected_type"),
     [

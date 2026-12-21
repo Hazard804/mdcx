@@ -230,6 +230,7 @@ def render_name(
         show_cnword_suffix=options.show_cnword_suffix,
         show_moword_suffix=options.show_moword_suffix,
         escape_path_separator=options.target != NamingTarget.NFO_TITLE,
+        for_title=options.target == NamingTarget.NFO_TITLE,
     )
     values = context.values.copy()
     values["fields"] = context.values

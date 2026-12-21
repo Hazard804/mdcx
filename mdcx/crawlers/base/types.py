@@ -64,6 +64,7 @@ class CrawlerData:
     year: FieldValue = NOT_SUPPORT
     image_download: FieldValue[bool] = NOT_SUPPORT
     number: FieldValue = NOT_SUPPORT
+    base_number: FieldValue = NOT_SUPPORT
     mosaic: FieldValue = NOT_SUPPORT
     external_id: FieldValue = NOT_SUPPORT
     source: FieldValue = NOT_SUPPORT

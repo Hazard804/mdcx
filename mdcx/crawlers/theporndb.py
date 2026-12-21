@@ -130,18 +130,25 @@ def _number_discriminator(
     return discriminator
 
 
-def get_number(series, release, title, slug=""):
+def get_base_number(series, release) -> str:
+    """站点基础番号「系列.YY.MM.DD」，用于标题模板展示，保持原有短番号样式."""
     try:
         if series and release:
-            base = series.replace(" ", "") + "." + re.findall(r"\d{2}-\d{2}-\d{2}", release)[0].replace("-", ".")
-            # 站点同一天可能发布多部作品（如 Evil Angel 同日两场），仅「系列.日期」
-            # 会撞号并导致输出路径相同；附加 slug 派生的标题标识保证番号唯一。
-            # 后缀预算随「系列.日期」长度收缩，保证总长不超过常见命名上限，避免摘要被截掉
-            budget = max(12, MAX_NUMBER_TOTAL_LENGTH - len(base) - 1)
-            discriminator = _number_discriminator(slug, series, title, min(MAX_NUMBER_DISCRIMINATOR_LENGTH, budget))
-            return f"{base}.{discriminator}" if discriminator else base
+            return series.replace(" ", "") + "." + re.findall(r"\d{2}-\d{2}-\d{2}", release)[0].replace("-", ".")
     except Exception:
         pass
+    return ""
+
+
+def get_number(series, release, title, slug=""):
+    base = get_base_number(series, release)
+    if base:
+        # 站点同一天可能发布多部作品（如 Evil Angel 同日两场），仅「系列.日期」
+        # 会撞号并导致输出路径相同；附加 slug 派生的标题标识保证番号唯一。
+        # 后缀预算随「系列.日期」长度收缩，保证总长不超过常见命名上限，避免摘要被截掉
+        budget = max(12, MAX_NUMBER_TOTAL_LENGTH - len(base) - 1)
+        discriminator = _number_discriminator(slug, series, title, min(MAX_NUMBER_DISCRIMINATOR_LENGTH, budget))
+        return f"{base}.{discriminator}" if discriminator else base
     return title
 
 
@@ -208,9 +215,11 @@ def read_data(data, kind: TheporndbKind):
                 gender = str(extra.get("gender") or "")
         if gender.lower() != "male":
             actor_list.append(name)
+    base_number = get_base_number(series, release)
     number = get_number(series, release, title, data.get("slug") or "")
     return CrawlerData(
         number=number,
+        base_number=base_number,
         title=title,
         originaltitle=title,
         actors=actor_list,

@@ -93,6 +93,45 @@ def test_number_title_duplicate_is_collapsed_for_media_title():
     assert rendered.text == "[ABC-123]"
 
 
+def test_nfo_title_uses_base_number_while_file_name_uses_unique_number():
+    """标题模板带番号时展示基础番号（如 EvilAngel.26.11.09），文件名仍用唯一番号避免撞路径."""
+    file_info = _build_file_info()
+    result = _build_result()
+    result.number = "EvilAngel.26.11.09.ChloeAmourDpThreesome"
+    result.base_number = "EvilAngel.26.11.09"
+    result.title = "Chloe Amour DP Threesome"
+
+    file_rendered = render_name("{{ number }}", file_info, result, NameRenderOptions(target=NamingTarget.FILE))
+    title_rendered = render_name(
+        "[{{ number }}]{% if title and title != number %}{{ title }}{% endif %}",
+        file_info,
+        result,
+        NameRenderOptions(target=NamingTarget.NFO_TITLE),
+    )
+    folder_rendered = render_name(
+        "{{ letters }}/{{ number }}", file_info, result, NameRenderOptions(target=NamingTarget.FOLDER)
+    )
+
+    assert file_rendered.text == "EvilAngel.26.11.09.ChloeAmourDpThreesome"
+    assert folder_rendered.text == "ABC/EvilAngel.26.11.09.ChloeAmourDpThreesome"
+    assert title_rendered.text == "[EvilAngel.26.11.09]Chloe Amour DP Threesome"
+
+
+def test_nfo_title_uses_original_number_when_no_base_number():
+    """非欧美结果没有 base_number 时标题模板仍使用原番号."""
+    file_info = _build_file_info()
+    result = _build_result()
+
+    title_rendered = render_name(
+        "[{{ number }}]{{ title }}",
+        file_info,
+        result,
+        NameRenderOptions(target=NamingTarget.NFO_TITLE),
+    )
+
+    assert title_rendered.text == "[ABC-123]中文标题"
+
+
 def test_plain_legacy_text_is_not_interpreted_as_fields(monkeypatch):
     file_info = _build_file_info()
     result = _build_result()

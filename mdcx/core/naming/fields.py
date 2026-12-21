@@ -89,6 +89,7 @@ def build_naming_context(
     show_cnword_suffix: bool,
     show_moword_suffix: bool,
     escape_path_separator: bool,
+    for_title: bool = False,
 ) -> NamingContext:
     """构建命名模板需要的全部字段值。"""
 
@@ -103,7 +104,11 @@ def build_naming_context(
     cnword = file_info.c_word
     definition = file_info.definition.replace("UHD8", "UHD")
 
+    # 标题命名模板里沿用基础番号（如 EvilAngel.26.11.09），保持原有展示样式；
+    # 文件/目录命名继续使用唯一番号（同日多作品追加标题标识后）避免路径冲突
     number = data.number
+    if for_title and getattr(data, "base_number", ""):
+        number = data.base_number
     title = data.title
     if not number:
         number = title or filename

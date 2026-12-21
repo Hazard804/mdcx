@@ -299,6 +299,8 @@ class CrawlerResult(BaseCrawlerResult):
 
     source: str  # 数据来源（爬虫名称）
     external_id: str
+    # 基础番号（不带站点同日多作品区分标识，如 TPDB 的「系列.日期」）；用于标题模板展示
+    base_number: str = ""
 
     @classmethod
     def empty(cls) -> "CrawlerResult":
@@ -370,6 +372,8 @@ class CrawlersResult(BaseCrawlerResult):
     # in FileInfo
     # 除 letters 不确定外, 其它字段是只读的, 所以后续流程可以直接从 FileInfo 获取
     letters: str  # 番号字母部分, 理论上 get_file_info 函数会返回这个字段
+    # 基础番号（如 TPDB 的「系列.日期」）：文件/目录命名用唯一 number，标题模板展示用基础番号
+    base_number: str = ""
 
     @classmethod
     def empty(cls) -> "CrawlersResult":
