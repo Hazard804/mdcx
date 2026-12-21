@@ -16,6 +16,7 @@ from ..models.log_style import FieldTrace, render_field_sources, summarize_value
 from ..models.types import CrawlerInput, CrawlerResponse, CrawlerResult, CrawlersResult, CrawlTask
 from ..number import is_uncensored
 from ..utils.dataclass import update
+from ..utils.western import looks_like_western_path
 from .mosaic import is_guochan_mosaic, is_plain_uncensored_mosaic, normalize_mosaic
 
 if TYPE_CHECKING:
@@ -125,8 +126,10 @@ def classify_scrape_task(task_input: CrawlTask, config: "Config", use_fixed_type
             return ScrapeClassification(FixedScrapingType.AUTO, "auto")
         raise Exception(f"未识别的 FC2 番号: {file_number}")
 
-    if re.search(r"[^.]+\.\d{2}\.\d{2}\.\d{2}", file_number) or (
-        "欧美" in file_path_str and "东欧美" not in file_path_str
+    if (
+        re.search(r"[^.]+\.\d{2}\.\d{2}\.\d{2}", file_number)
+        or ("欧美" in file_path_str and "东欧美" not in file_path_str)
+        or looks_like_western_path(file_path)
     ):
         return ScrapeClassification(FixedScrapingType.OUMEI, "auto", sites=config.website_oumei)
 

@@ -4,6 +4,7 @@ import re
 import unicodedata
 
 from .manual import ManualConfig
+from .utils.western import normalize_site, parse_western_stem
 
 UNCENSORED_DIGIT_NUMBER_PATTERN = re.compile(r"^(?P<head>\d{6})(?P<sep>[-_])(?P<tail>\d{2,4})$", re.IGNORECASE)
 UNCENSORED_DIGIT_NUMBER_PREFIX_PATTERN = re.compile(
@@ -203,11 +204,8 @@ def get_file_number(filepath: str, escape_string_list: list[str]) -> str:
         file_number = r.group(2)
         return file_number
 
-    elif re.findall(
-        r"([A-Z0-9_]{2,})[-.]2?0?(\d{2}[-.]\d{2}[-.]\d{2})", oumei_filename
-    ):  # 提取欧美番号 sexart.11.11.11
-        result = re.findall(r"([A-Z0-9-]{2,})[-_.]2?0?(\d{2}[-.]\d{2}[-.]\d{2})", oumei_filename)
-        return (long_name(result[0][0].strip("-")) + "." + result[0][1].replace("-", ".")).capitalize()
+    elif western := parse_western_stem(oumei_filename):  # 提取欧美番号 sexart.11.11.11 / site_24_05_01
+        return (normalize_site(western.site) + "." + western.date_short).capitalize()
 
     elif (
         (r := re.search(r"XXX-AV-\d{4,}", filename))  # MKY-A-11111
