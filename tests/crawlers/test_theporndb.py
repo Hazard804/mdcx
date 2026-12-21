@@ -643,6 +643,66 @@ async def test_theporndb_crawler_computes_phash_once_per_file(monkeypatch: pytes
     assert len([url for url in client.urls if "hashType=PHASH" in url]) == 2
 
 
+@pytest.mark.asyncio
+async def test_theporndb_crawler_movies_respect_no_hash_switch(monkeypatch: pytest.MonkeyPatch):
+    """勾选「不使用Hash值匹配数据」后，movies 分支也不再请求 /hash/ 或 PHASH。"""
+    monkeypatch.setattr(oshash, "oshash", lambda file_path: "fakehash")
+    old_token = manager.config.theporndb_api_token
+    old_switch_on = list(manager.config.switch_on)
+    manager.config.theporndb_api_token = "token"
+    manager.config.switch_on = [*manager.config.switch_on, Switch.THEPORNDB_NO_HASH]
+
+    def handle(url: str):
+        if "/hash/" in url or "hashType=PHASH" in url:
+            # 若误发哈希请求会返回命中数据，用于抓回归
+            return {"data": _api_data("by-hash", "movies", title="Hash Should Not Be Used")}, ""
+        return {"data": []}, ""
+
+    client = RecordingClient(handle)
+    try:
+        crawler = TheporndbCrawler(client=client)
+        res = await crawler.run(_file_input())
+    finally:
+        manager.config.theporndb_api_token = old_token
+        manager.config.switch_on = old_switch_on
+
+    assert res.debug_info.error is not None
+    assert res.data is None
+    assert not any("/hash/" in url or "hashType=PHASH" in url for url in client.urls)
+
+
+@pytest.mark.asyncio
+async def test_theporndb_crawler_movies_uses_hash_when_switch_off(monkeypatch: pytest.MonkeyPatch):
+    """未勾选该开关时，movies 仍可通过 oshash 命中。"""
+    monkeypatch.setattr(oshash, "oshash", lambda file_path: "fakehash")
+    old_token = manager.config.theporndb_api_token
+    old_switch_on = list(manager.config.switch_on)
+    manager.config.theporndb_api_token = "token"
+    manager.config.switch_on = [switch for switch in manager.config.switch_on if switch != Switch.THEPORNDB_NO_HASH]
+
+    def handle(url: str):
+        if url == "https://api.theporndb.net/movies/hash/fakehash":
+            return {"data": _api_data("movie-hash", "movies", title="Movie By Hash")}, ""
+        if "/hash/" in url:
+            return None, "HTTP 404"
+        if "?" in url:
+            return {"data": []}, ""
+        return None, "HTTP 404"
+
+    client = RecordingClient(handle)
+    try:
+        crawler = TheporndbCrawler(client=client)
+        res = await crawler.run(_file_input())
+    finally:
+        manager.config.theporndb_api_token = old_token
+        manager.config.switch_on = old_switch_on
+
+    assert res.debug_info.error is None
+    assert res.data is not None
+    assert res.data.title == "Movie By Hash"
+    assert any("/movies/hash/fakehash" in url for url in client.urls)
+
+
 def test_select_phash_match_prefers_clear_distance():
     scene = {
         "slug": "hash-scene",

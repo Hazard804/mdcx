@@ -721,7 +721,9 @@ class TheporndbCrawler(BaseCrawler):
         matched_data = None
 
         if not real_url:
-            use_hash = kind == "movies" or Switch.THEPORNDB_NO_HASH not in manager.config.switch_on
+            # 开关「不使用Hash值匹配数据」对 scenes / movies 一视同仁，
+            # 包括 oshash 与感知哈希兜底
+            use_hash = Switch.THEPORNDB_NO_HASH not in manager.config.switch_on
             if use_hash and file_hash:
                 hash_url = f"{self.base_url}/{kind}/hash/{file_hash}"
                 hash_search = await self._search_hash(ctx, headers, hash_url)
