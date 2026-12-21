@@ -3,6 +3,7 @@ import asyncio
 import itertools
 import os.path
 import re
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date as date_type
@@ -97,10 +98,38 @@ def day_diff(lhs: str, rhs: str) -> int | None:
     return abs((left - right).days)
 
 
-def get_number(series, release, title):
+# 番号后缀（TPDB slug 派生的标题标识）最大长度：避免超过常见文件名/文件夹名限制后
+# 被渲染层截断导致同站同日多作品再次撞名；超长时截断并附加 slug 摘要
+MAX_NUMBER_DISCRIMINATOR_LENGTH = 40
+
+
+def _number_discriminator(slug: object, series: object, title: object) -> str:
+    """由 TPDB slug 派生稳定且可读的后缀，用于区分同站同日发布的多部作品."""
+    slug_text = str(slug or "").strip()
+    parts = [part for part in re.split(r"[^A-Za-z0-9]+", slug_text) if part]
+    site_key = normalize_site(str(series or ""))
+    if site_key and parts and parts[0].lower() == site_key:
+        parts = parts[1:]
+    if not parts and title:
+        parts = [part for part in re.split(r"[^A-Za-z0-9]+", str(title)) if part][:6]
+    if not parts:
+        return ""
+    discriminator = "".join(part.capitalize() for part in parts)
+    if len(discriminator) > MAX_NUMBER_DISCRIMINATOR_LENGTH:
+        source = slug_text or str(title or "")
+        suffix = f"{zlib.crc32(source.encode('utf-8')) & 0xFFFFFFFF:08x}"[:4]
+        discriminator = discriminator[: MAX_NUMBER_DISCRIMINATOR_LENGTH - 4] + suffix
+    return discriminator
+
+
+def get_number(series, release, title, slug=""):
     try:
         if series and release:
-            return series.replace(" ", "") + "." + re.findall(r"\d{2}-\d{2}-\d{2}", release)[0].replace("-", ".")
+            base = series.replace(" ", "") + "." + re.findall(r"\d{2}-\d{2}-\d{2}", release)[0].replace("-", ".")
+            # 站点同一天可能发布多部作品（如 Evil Angel 同日两场），仅「系列.日期」
+            # 会撞号并导致输出路径相同；附加 slug 派生的标题标识保证番号唯一
+            discriminator = _number_discriminator(slug, series, title)
+            return f"{base}.{discriminator}" if discriminator else base
     except Exception:
         pass
     return title
@@ -155,7 +184,7 @@ def read_data(data, kind: TheporndbKind):
             gender = ""
         if gender != "Male":
             actor_list.append(name)
-    number = get_number(series, release, title)
+    number = get_number(series, release, title, data.get("slug") or "")
     return CrawlerData(
         number=number,
         title=title,

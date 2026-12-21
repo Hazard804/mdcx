@@ -6,6 +6,7 @@ from mdcx.config.manager import manager
 from mdcx.crawlers.base import get_crawler
 from mdcx.crawlers.theporndb import (
     TheporndbCrawler,
+    get_number,
     get_real_url,
     read_data,
     select_phash_match,
@@ -97,7 +98,7 @@ async def test_theporndb_crawler_reads_scene_detail_url():
     assert res.debug_info.error is None
     assert res.data is not None
     assert res.data.source == "theporndb"
-    assert res.data.number == "SeriesA.26.04.03"
+    assert res.data.number == "SeriesA.26.04.03.TestScene"
     assert res.data.title == "scenes title"
     assert res.data.actors == ["Actor A"]
     assert res.data.all_actors == ["Actor A", "Actor B"]
@@ -140,6 +141,29 @@ def test_read_data_keeps_actors_when_gender_missing():
     res = read_data(data, "scenes")
     assert res.actors == ["Actor A", "Actor B"]
     assert res.all_actors == ["Actor A", "Actor B", "Actor C"]
+
+
+def test_read_data_generates_unique_numbers_for_same_site_and_date():
+    """同站同日多部作品不能共用「系列.日期」番号，否则输出路径相同导致其中一个失败."""
+    first = read_data(_api_data("test-scene", "scenes"), "scenes")
+    second = read_data(_api_data("test-scene-2", "scenes"), "scenes")
+    assert first.number == "SeriesA.26.04.03.TestScene"
+    assert second.number != first.number
+
+    chloe = _api_data("evilangel-chloe-amour-dp-threesome", "scenes", date="2026-11-09")
+    chloe["site"] = {"name": "Evil Angel", "short_name": "evilangel", "network": {"name": "Gamma"}}
+    rocco = _api_data("evilangel-roccos-sex-clinic-treatment-17-scene-02", "scenes", date="2026-11-09")
+    rocco["site"] = {"name": "Evil Angel", "short_name": "evilangel", "network": {"name": "Gamma"}}
+    assert read_data(chloe, "scenes").number == "EvilAngel.26.11.09.ChloeAmourDpThreesome"
+    assert read_data(rocco, "scenes").number == "EvilAngel.26.11.09.RoccosSexClinicTreatment17Scene02"
+
+
+def test_get_number_keeps_long_discriminators_unique():
+    """同前缀的超长标题被截断后仍要凭摘要区分，避免再次撞号."""
+    first = get_number("Series A", "2026-04-03", "title", "seriesa-super-long-common-title-scene-one-extra")
+    second = get_number("Series A", "2026-04-03", "title", "seriesa-super-long-common-title-scene-two-extra")
+    assert first != second
+    assert len(first.rsplit(".", 1)[-1]) <= 40
 
 
 def test_read_data_maps_directors_array():
