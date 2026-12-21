@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date as date_type
 from pathlib import Path
@@ -343,17 +344,41 @@ def parse_western_without_date(stem: str, *, source: str = "文件名") -> Weste
     return None
 
 
-def parse_western_path(file_path: str | Path | None, *, allow_parent_dir: bool = True) -> WesternName | None:
-    """解析路径中的欧美信息：优先文件名，文件名无日期时回退父目录名，再尝试无日期站点前缀."""
+def apply_escape_strings(text: str, escape_strings: Iterable[str] | None) -> str:
+    """应用用户配置的转义字符串（设置里的「转义字符串」），不含任何内置前缀规则.
+
+    与 ``mdcx.number.strip_escape_strings`` 行为一致：大小写不敏感、长串优先；
+    区别是保留原文本大小写，避免影响后续展示与查询串。
+    """
+    if not text or not escape_strings:
+        return text
+    for item in sorted((value for value in escape_strings if value), key=len, reverse=True):
+        text = re.sub(re.escape(item), "", text, flags=re.IGNORECASE)
+    return text
+
+
+def parse_western_path(
+    file_path: str | Path | None,
+    *,
+    allow_parent_dir: bool = True,
+    escape_strings: Iterable[str] | None = None,
+) -> WesternName | None:
+    """解析路径中的欧美信息：优先文件名，文件名无日期时回退父目录名，再尝试无日期站点前缀.
+
+    escape_strings 对应用户配置的转义字符串（如 ``489155.com@``），先应用用户配置的
+    转义规则再解析，否则前缀会混进站点名，导致后续 parse 查询全部落空。
+    """
     if not file_path:
         return None
     path_parts = [part for part in re.split(r"[\\/]", str(file_path).strip()) if part]
     candidates: list[tuple[str, str]] = []
     basename = path_parts[-1] if path_parts else ""
-    basename_stem = _strip_video_ext(basename)
+    basename_stem = apply_escape_strings(_strip_video_ext(basename), escape_strings)
     candidates.append((basename_stem, "文件名"))
     # 父目录只有在文件名本身不像日系番号时才作为兜底，避免日系文件被欧美目录名带偏
     parent_name = path_parts[-2] if len(path_parts) >= 2 else ""
+    if parent_name:
+        parent_name = apply_escape_strings(parent_name, escape_strings)
     has_japanese_code = bool(_JAPANESE_CODE_RE.search(basename_stem)) or bool(
         re.fullmatch(r"[A-Za-z]{2,}\d{2,}[A-Za-z]?", basename_stem)
     )
@@ -373,6 +398,6 @@ def parse_western_path(file_path: str | Path | None, *, allow_parent_dir: bool =
     return None
 
 
-def looks_like_western_path(file_path: str | Path | None) -> bool:
+def looks_like_western_path(file_path: str | Path | None, *, escape_strings: Iterable[str] | None = None) -> bool:
     """分类入口：判断路径是否像欧美内容（不放宽日系番号的判定）."""
-    return parse_western_path(file_path) is not None
+    return parse_western_path(file_path, escape_strings=escape_strings) is not None

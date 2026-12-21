@@ -6,6 +6,7 @@ from itertools import chain
 from typing import TYPE_CHECKING
 
 from ..config.enums import FixedScrapingType
+from ..config.manager import manager
 from ..config.models import Language, Website
 from ..gen.field_enums import CrawlerResultFields
 from ..manual import ManualConfig
@@ -129,7 +130,7 @@ def classify_scrape_task(task_input: CrawlTask, config: "Config", use_fixed_type
     if (
         re.search(r"[^.]+\.\d{2}\.\d{2}\.\d{2}", file_number)
         or ("欧美" in file_path_str and "东欧美" not in file_path_str)
-        or looks_like_western_path(file_path)
+        or looks_like_western_path(file_path, escape_strings=manager.computed.escape_string_list)
     ):
         return ScrapeClassification(FixedScrapingType.OUMEI, "auto", sites=config.website_oumei)
 

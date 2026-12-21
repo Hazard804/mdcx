@@ -303,7 +303,7 @@ def _build_query_info(
     series_ex: str = "",
     date_text: str = "",
 ) -> _QueryInfo:
-    parsed = parsed or parse_western_path(file_path)
+    parsed = parsed or parse_western_path(file_path, escape_strings=manager.computed.escape_string_list)
     site_raw = series_ex or (parsed.site if parsed else "")
     site_norm = normalize_site(site_raw) if site_raw else ""
     query_date: date_type | None = None
@@ -562,7 +562,7 @@ def get_real_url(
 
 def get_search_keyword(file_path):
     """兼容旧调用：返回 (关键词列表, 系列名, 日期)。新流程直接使用结构化解析."""
-    parsed = parse_western_path(file_path)
+    parsed = parse_western_path(file_path, escape_strings=manager.computed.escape_string_list)
     if parsed is None:
         file_name = os.path.splitext(os.path.basename(str(file_path).replace("\\", "/")))[0]
         return [file_name], "", ""
@@ -799,7 +799,7 @@ class TheporndbCrawler(BaseCrawler):
                     if hash_data:
                         return read_data(hash_data, kind)
 
-            parsed = parse_western_path(file_path)
+            parsed = parse_western_path(file_path, escape_strings=manager.computed.escape_string_list)
             query = _build_query_info(file_path, parsed)
             if parsed and parsed.source != "文件名":
                 ctx.debug(f"使用{parsed.source}解析欧美信息: {query.describe()}")

@@ -87,6 +87,22 @@ def test_parse_intimatepov_release_name():
     assert parsed.name == "mary kalisy"
 
 
+def test_parse_western_path_applies_configured_escape_strings():
+    """用户配置的转义字符串要对欧美解析生效，否则采集站前缀会污染站点名."""
+    path = "D:/videos/489155.com@intimatepov.26.11.06.mary.kalisy.int.mp4"
+    parsed = parse_western_path(path, escape_strings=["489155.com@"])
+    assert parsed is not None
+    assert parsed.site_norm == "intimatepov"
+    assert parsed.date == "2026-11-06"
+    assert parsed.name == "mary kalisy"
+
+    parsed_upper = parse_western_path(
+        "D:/videos/489155.COM@intimatepov.26.11.06.mary.kalisy.int.mp4", escape_strings=["489155.com@"]
+    )
+    assert parsed_upper is not None
+    assert parsed_upper.site_norm == "intimatepov"
+
+
 def test_normalize_site_and_match_text():
     assert normalize_site("Bex.com") == "brazzersexxtra"
     assert normalize_site("Brazzers-Exxtra") == "brazzersexxtra"

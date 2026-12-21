@@ -397,6 +397,41 @@ def test_get_real_url_matches_int_suffix_and_far_date_by_title():
     assert matched[1]["slug"] == "intimate-scene"
 
 
+@pytest.mark.asyncio
+async def test_theporndb_crawler_applies_configured_escape_strings(monkeypatch: pytest.MonkeyPatch):
+    """文件名带采集站前缀时，应按用户配置的转义字符串剥离后再解析站点并发起搜索."""
+    monkeypatch.setattr(oshash, "oshash", lambda file_path: "fakehash")
+    monkeypatch.setattr(manager.computed, "escape_string_list", ["489155.com@"])
+    old_token = manager.config.theporndb_api_token
+    old_switch_on = list(manager.config.switch_on)
+    manager.config.theporndb_api_token = "token"
+    manager.config.switch_on = [switch for switch in manager.config.switch_on if switch != Switch.THEPORNDB_NO_HASH]
+    scene = _series_scene("intimatepov-blonde-sexual-exercises", "2026-11-06", title="Blonde Sexual Exercises")
+    scene["site"] = {
+        "name": "IntimatePOV",
+        "short_name": "intimatepov",
+        "url": "https://itspov.com/channels/intimatepov",
+    }
+    scene["performers"] = [{"name": "Mary Kalisy"}]
+    client = RecordingTheporndbClient({"data": [scene]})
+    data = _file_input()
+    data.number = "Intimatepov.26.11.06"
+    data.short_number = "Intimatepov.26.11.06"
+    data.file_path = "D:/videos/489155.com@intimatepov.26.11.06.mary.kalisy.int.mp4"
+    try:
+        crawler = TheporndbCrawler(client=client)
+        res = await crawler.run(data)
+    finally:
+        manager.config.theporndb_api_token = old_token
+        manager.config.switch_on = old_switch_on
+
+    assert res.debug_info.error is None
+    assert res.data is not None
+    assert res.data.title == "Blonde Sexual Exercises"
+    assert client.urls[0] == "https://api.theporndb.net/scenes/hash/fakehash"
+    assert client.urls[1] == ("https://api.theporndb.net/scenes?parse=intimatepov.2026-11-06.mary%20kalisy&per_page=25")
+
+
 class RecordingClient:
     """按回调规则应答并记录请求地址的假客户端."""
 
