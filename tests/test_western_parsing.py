@@ -73,7 +73,16 @@ def test_parse_without_date_requires_known_western_site():
 def test_clean_western_name_strips_quality_noise():
     assert clean_western_name("Scene.Title.XXX.2160p.60fps.WEB-DL.x265") == "Scene Title"
     assert clean_western_name("Scene.Title.1080p") == "Scene Title"
+    assert clean_western_name("mary.kalisy.int") == "mary kalisy"
     assert clean_western_name("") == ""
+
+
+def test_parse_intimatepov_release_name():
+    parsed = parse_western_path("D:/videos/intimatepov.26.11.06.mary.kalisy.int.mp4")
+    assert parsed is not None
+    assert parsed.site_norm == "intimatepov"
+    assert parsed.date == "2026-11-06"
+    assert parsed.name == "mary kalisy"
 
 
 def test_normalize_site_and_match_text():

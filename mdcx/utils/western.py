@@ -99,6 +99,8 @@ _NOISE_TOKENS = {
     "24fps",
     "halfcd",
     "uncensored",
+    # 发布名里的 INTERNAL 简写：intimatepov.26.11.06.mary.kalisy.int.mp4
+    "int",
 }
 _NOISE_PATTERNS = (
     re.compile(r"^\d{3,4}p$", re.IGNORECASE),

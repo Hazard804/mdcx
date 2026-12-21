@@ -525,14 +525,17 @@ def search_query_variants(query: _QueryInfo) -> list[str]:
         if value and value not in variants:
             variants.append(value)
 
-    if query.site_norm and query.date and query.name:
-        add(f"{query.site_norm}.{query.date.strftime('%Y-%m-%d')}.{query.name}")
-    if query.site_norm and query.date:
-        add(f"{query.site_norm}.{query.date.strftime('%Y-%m-%d')}")
+    date_text = query.date.strftime("%Y-%m-%d") if query.date else ""
+    # 与 TPDB parse 语法 / namer 生产实现保持一致：缺少后段时用点号占位收尾，
+    # 如 site.date. / site.，否则服务端可能无法按 site/date 正确解析
+    if query.site_norm and date_text and query.name:
+        add(f"{query.site_norm}.{date_text}.{query.name}")
+    if query.site_norm and date_text:
+        add(f"{query.site_norm}.{date_text}.")
     if query.site_norm and query.name:
         add(f"{query.site_norm}.{query.name}")
     if query.site_norm:
-        add(query.site_norm)
+        add(f"{query.site_norm}.")
     if not query.site_norm and query.name:
         # 站点未知时才单独用标题检索，避免在已知站点下放大范围误匹配
         add(query.name)

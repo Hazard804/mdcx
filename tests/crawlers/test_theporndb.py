@@ -67,9 +67,9 @@ def _file_input() -> CrawlerInput:
 
 SCENE_QUERY_URLS = [
     "https://api.theporndb.net/scenes?parse=nurumassage.2026-02-23.ellie%20nova&per_page=25",
-    "https://api.theporndb.net/scenes?parse=nurumassage.2026-02-23&per_page=25",
+    "https://api.theporndb.net/scenes?parse=nurumassage.2026-02-23.&per_page=25",
     "https://api.theporndb.net/scenes?parse=nurumassage.ellie%20nova&per_page=25",
-    "https://api.theporndb.net/scenes?parse=nurumassage&per_page=25",
+    "https://api.theporndb.net/scenes?parse=nurumassage.&per_page=25",
 ]
 
 
@@ -292,6 +292,20 @@ def test_get_real_url_matches_performer_combination_and_accents():
     )
     assert matched is not None
     assert matched[1]["slug"] == "performer-scene"
+
+
+def test_get_real_url_matches_int_suffix_and_far_date_by_title():
+    """发布名带 .int 后缀且站点日期偏差大于 1 天时，清洗标题后仍应按标题命中."""
+    candidate = _scene("intimate-scene", "2026-11-12", "Intimate POV", "intimatepov", ("Mary Kalisy",))
+    matched = get_real_url(
+        {"data": [candidate]},
+        "D:/videos/intimatepov.26.11.06.mary.kalisy.int.mp4",
+        "",
+        "",
+        "scenes",
+    )
+    assert matched is not None
+    assert matched[1]["slug"] == "intimate-scene"
 
 
 class RecordingClient:
