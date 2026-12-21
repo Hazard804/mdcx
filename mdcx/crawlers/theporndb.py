@@ -99,11 +99,18 @@ def day_diff(lhs: str, rhs: str) -> int | None:
 
 
 # 番号后缀（TPDB slug 派生的标题标识）最大长度：避免超过常见文件名/文件夹名限制后
-# 被渲染层截断导致同站同日多作品再次撞名；超长时截断并附加 slug 摘要
+# 被渲染层从尾部截断（恰好丢掉末尾的摘要）导致同站同日多作品再次撞名；
+# 总长度按常见 60 字符上限留出余量，超长时截断并在末尾附 slug 摘要
+MAX_NUMBER_TOTAL_LENGTH = 56
 MAX_NUMBER_DISCRIMINATOR_LENGTH = 40
 
 
-def _number_discriminator(slug: object, series: object, title: object) -> str:
+def _number_discriminator(
+    slug: object,
+    series: object,
+    title: object,
+    max_length: int = MAX_NUMBER_DISCRIMINATOR_LENGTH,
+) -> str:
     """由 TPDB slug 派生稳定且可读的后缀，用于区分同站同日发布的多部作品."""
     slug_text = str(slug or "").strip()
     parts = [part for part in re.split(r"[^A-Za-z0-9]+", slug_text) if part]
@@ -115,10 +122,11 @@ def _number_discriminator(slug: object, series: object, title: object) -> str:
     if not parts:
         return ""
     discriminator = "".join(part.capitalize() for part in parts)
-    if len(discriminator) > MAX_NUMBER_DISCRIMINATOR_LENGTH:
+    max_length = max(8, max_length)
+    if len(discriminator) > max_length:
         source = slug_text or str(title or "")
         suffix = f"{zlib.crc32(source.encode('utf-8')) & 0xFFFFFFFF:08x}"[:4]
-        discriminator = discriminator[: MAX_NUMBER_DISCRIMINATOR_LENGTH - 4] + suffix
+        discriminator = discriminator[: max_length - 4] + suffix
     return discriminator
 
 
@@ -127,8 +135,10 @@ def get_number(series, release, title, slug=""):
         if series and release:
             base = series.replace(" ", "") + "." + re.findall(r"\d{2}-\d{2}-\d{2}", release)[0].replace("-", ".")
             # 站点同一天可能发布多部作品（如 Evil Angel 同日两场），仅「系列.日期」
-            # 会撞号并导致输出路径相同；附加 slug 派生的标题标识保证番号唯一
-            discriminator = _number_discriminator(slug, series, title)
+            # 会撞号并导致输出路径相同；附加 slug 派生的标题标识保证番号唯一。
+            # 后缀预算随「系列.日期」长度收缩，保证总长不超过常见命名上限，避免摘要被截掉
+            budget = max(12, MAX_NUMBER_TOTAL_LENGTH - len(base) - 1)
+            discriminator = _number_discriminator(slug, series, title, min(MAX_NUMBER_DISCRIMINATOR_LENGTH, budget))
             return f"{base}.{discriminator}" if discriminator else base
     except Exception:
         pass
@@ -159,10 +169,18 @@ def read_data(data, kind: TheporndbKind):
         series = data["site"]["name"]
     except Exception:
         series = ""
-    try:
-        studio = data["site"]["network"]["name"]
-    except Exception:
-        studio = ""
+    # 站点层级：network 为顶层厂牌，parent 为上级站点；独立站点两者都可能为空，
+    # 此时回退到站点名本身，避免 studio / publisher 字段恒空
+    studio = ""
+    site_obj = data.get("site") if isinstance(data.get("site"), dict) else {}
+    network = site_obj.get("network")
+    parent = site_obj.get("parent")
+    if isinstance(network, dict) and network.get("name"):
+        studio = str(network["name"])
+    elif isinstance(parent, dict) and parent.get("name"):
+        studio = str(parent["name"])
+    elif series:
+        studio = str(series)
     publisher = studio
     # 接口返回的是 directors 数组（不是 director 对象），早期实现按单数取值导致导演恒空
     directors = iter_names(data.get("directors"))
@@ -176,13 +194,19 @@ def read_data(data, kind: TheporndbKind):
         if not name:
             continue
         all_actor_list.append(name)
-        # 少数早期条目缺少 parent.extras.gender，取不到性别时按演员保留，
-        # 避免一条脏数据把后面的演员全部截断
-        try:
-            gender = each["parent"]["extras"]["gender"]
-        except (KeyError, TypeError):
-            gender = ""
-        if gender != "Male":
+        # 性别优先取 parent.extras.gender；部分演员 parent 为空（如男演员 Milan），
+        # 真实性别在顶层 extra.gender，取不到时才按演员保留，避免脏数据截断后续演员
+        gender = ""
+        parent = each.get("parent")
+        if isinstance(parent, dict):
+            extras = parent.get("extras")
+            if isinstance(extras, dict):
+                gender = str(extras.get("gender") or "")
+        if not gender:
+            extra = each.get("extra")
+            if isinstance(extra, dict):
+                gender = str(extra.get("gender") or "")
+        if gender.lower() != "male":
             actor_list.append(name)
     number = get_number(series, release, title, data.get("slug") or "")
     return CrawlerData(
@@ -316,29 +340,27 @@ def _site_matches(item: dict, site_norm: str) -> bool:
 
 
 def _candidate_terms(item: dict) -> list[str]:
-    """候选侧用于幂集匹配的词：标题 + 演员名（演员过多时仅保留标题）."""
+    """候选侧用于幂集匹配的词：标题 + 演员名（幂集组合数与词数都受限）."""
     terms: list[str] = []
     title = item.get("title")
     if title:
         terms.append(str(title))
     performers = [each for each in (item.get("performers") or []) if isinstance(each, dict)]
-    # 与 namer 一致：演员超过 6 人的合集不做演员匹配，避免组合爆炸和噪音
-    if len(performers) <= MAX_PERFORMER_NAMES:
-        performer_names: list[str] = []
-        for performer in performers:
-            for key in ("name",):
-                value = performer.get(key)
-                if value:
-                    performer_names.append(str(value))
-            parent = performer.get("parent")
-            if isinstance(parent, dict) and parent.get("name"):
-                performer_names.append(str(parent["name"]))
-        for name in performer_names:
-            if name not in terms:
-                terms.append(name)
-        # 控制幂集规模：标题 + 至多 6 个演员词
-        terms = terms[: 1 + MAX_PERFORMER_NAMES]
-    return terms
+    performer_names: list[str] = []
+    for performer in performers:
+        value = performer.get("name")
+        if value and str(value) not in performer_names:
+            performer_names.append(str(value))
+        parent = performer.get("parent")
+        if isinstance(parent, dict) and parent.get("name") and str(parent["name"]) not in performer_names:
+            performer_names.append(str(parent["name"]))
+        # 多人场景只取前 6 个演员词，避免丢弃演员信息也让幂集保持在可控范围
+        if len(performer_names) >= MAX_PERFORMER_NAMES:
+            break
+    for name in performer_names:
+        if name not in terms:
+            terms.append(name)
+    return terms[: 1 + MAX_PERFORMER_NAMES]
 
 
 def _powerset_similarity(query: str, terms: list[str]) -> float:
@@ -590,6 +612,7 @@ def select_phash_match(
         if not isinstance(item, dict) or not item.get("slug"):
             continue
         distances = []
+        has_phash_hash = False
         for entry in item.get("hashes") or []:
             if not isinstance(entry, dict):
                 continue
@@ -598,6 +621,7 @@ def select_phash_match(
             stored = entry.get("hash")
             if not stored:
                 continue
+            has_phash_hash = True
             distance = hamming_distance(str(stored), phash)
             entry_duration = entry.get("duration")
             if entry_duration:
@@ -607,19 +631,19 @@ def select_phash_match(
                 except (TypeError, ValueError):
                     pass
             distances.append(distance)
-        if distances:
-            best_distance = min(distances)
-            if best_distance <= PHASH_MAX_DISTANCE:
-                verified.append((best_distance, f"{API_BASE}/{kind}/{item['slug']}", item))
-        else:
-            item_duration = item.get("duration")
-            if item_duration:
-                try:
-                    if abs(int(float(item_duration)) - duration) > max(30, int(duration * 0.05)):
-                        continue
-                except (TypeError, ValueError):
-                    pass
-            unverified.append(item)
+        if has_phash_hash:
+            # 条目自带 PHASH 时只认距离 + 时长都通过的哈希，不能退化成按服务端查询结果直接信任
+            if distances and min(distances) <= PHASH_MAX_DISTANCE:
+                verified.append((min(distances), f"{API_BASE}/{kind}/{item['slug']}", item))
+            continue
+        item_duration = item.get("duration")
+        if item_duration:
+            try:
+                if abs(int(float(item_duration)) - duration) > max(30, int(duration * 0.05)):
+                    continue
+            except (TypeError, ValueError):
+                pass
+        unverified.append(item)
 
     if verified:
         verified.sort(key=lambda entry: entry[0])

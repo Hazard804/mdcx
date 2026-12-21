@@ -164,6 +164,70 @@ def test_get_number_keeps_long_discriminators_unique():
     second = get_number("Series A", "2026-04-03", "title", "seriesa-super-long-common-title-scene-two-extra")
     assert first != second
     assert len(first.rsplit(".", 1)[-1]) <= 40
+    assert len(first) <= 56
+
+    long_site = get_number(
+        "PornHubLuxuryTumanovaWoman",
+        "2026-12-18",
+        "title",
+        "pornhubluxurytumanovawoman-hes-fucking-the-girl-without-taking-off-his-coat",
+    )
+    assert len(long_site) <= 56
+
+
+def test_read_data_uses_extra_gender_when_parent_missing():
+    """parent 为空的演员（如部分男演员）性别在 extra.gender，不能把男演员并入 actors."""
+    data = _api_data("slug", "scenes")
+    data["performers"] = [
+        {"name": "Chloe Amour", "parent": {"extras": {"gender": "Female"}}},
+        {"name": "Milan", "parent": None, "extra": {"gender": "Male"}},
+        {"name": "Vince Karter", "extra": {"gender": "Male"}},
+        {"name": "Jane Doe", "extra": {"gender": "Female"}},
+    ]
+    res = read_data(data, "scenes")
+    assert res.actors == ["Chloe Amour", "Jane Doe"]
+    assert res.all_actors == ["Chloe Amour", "Milan", "Vince Karter", "Jane Doe"]
+
+
+def test_read_data_falls_back_studio_to_site_name():
+    """network / parent 都为空的独立站点，studio 回退到站点名而不是空值."""
+    data = _api_data("slug", "scenes")
+    data["site"] = {"name": "Evil Angel", "short_name": "evilangel"}
+    res = read_data(data, "scenes")
+    assert res.series == "Evil Angel"
+    assert res.studio == "Evil Angel"
+    assert res.publisher == "Evil Angel"
+
+
+def test_get_real_url_keeps_performers_when_more_than_six():
+    """多人场景不再整体丢弃演员词，前 6 个演员仍可命中只含演员的文件名."""
+    candidate = _scene(
+        "group-scene",
+        "2024-05-01",
+        "Group Scene Title",
+        "site",
+        ("Mary Kalisy", "P2", "P3", "P4", "P5", "P6", "P7", "P8"),
+    )
+    matched = get_real_url(
+        {"data": [candidate]},
+        "D:/videos/site.24.05.01.mary.kalisy.XXX.1080p.mp4",
+        "",
+        "",
+        "scenes",
+    )
+    assert matched is not None
+    assert matched[1]["slug"] == "group-scene"
+
+
+def test_select_phash_match_rejects_hash_with_mismatched_duration():
+    """候选自带 PHASH 但时长对不上时不能退化为无哈希条目直接接受."""
+    scene = {
+        "slug": "hash-scene",
+        "title": "Hash Scene",
+        "hashes": [{"type": "PHASH", "hash": "0123456789abcdef", "duration": 100}],
+    }
+    matched = select_phash_match([scene], "0123456789abcdef", 7200, "scenes")
+    assert matched is None
 
 
 def test_read_data_maps_directors_array():

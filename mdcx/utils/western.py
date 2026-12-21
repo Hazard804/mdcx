@@ -101,6 +101,13 @@ _NOISE_TOKENS = {
     "uncensored",
     # 发布名里的 INTERNAL 简写：intimatepov.26.11.06.mary.kalisy.int.mp4
     "int",
+    "hd",
+    "fhd",
+    "uhd",
+    "sd",
+    "hq",
+    "xpost",
+    "siterip",
 }
 _NOISE_PATTERNS = (
     re.compile(r"^\d{3,4}p$", re.IGNORECASE),
@@ -225,7 +232,13 @@ def clean_western_name(raw_name: str) -> str:
         low = stripped.lower()
         if low in _NOISE_BREAK:
             break
+        # 紧贴日期后的 TS 标记（如 site.24.05.01.TS.Scene）不代表标题内容
+        if low == "ts" and not tokens:
+            continue
         if low in _NOISE_TOKENS or low.startswith("[webdl-") or low.startswith("webdl-"):
+            continue
+        # 形如 x264-RARBG / h265-GROUP 的编码器+压制组组合，整段丢弃
+        if "-" in low and low.split("-", 1)[0] in _NOISE_TOKENS:
             continue
         if any(pattern.fullmatch(low) for pattern in _NOISE_PATTERNS):
             continue

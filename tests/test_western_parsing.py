@@ -74,6 +74,8 @@ def test_clean_western_name_strips_quality_noise():
     assert clean_western_name("Scene.Title.XXX.2160p.60fps.WEB-DL.x265") == "Scene Title"
     assert clean_western_name("Scene.Title.1080p") == "Scene Title"
     assert clean_western_name("mary.kalisy.int") == "mary kalisy"
+    assert clean_western_name("TS.Scene.Title.1080p.x264-GROUP") == "Scene Title"
+    assert clean_western_name("Scene.Title.TS.4K.xpost") == "Scene Title TS"
     assert clean_western_name("") == ""
 
 
@@ -88,6 +90,8 @@ def test_parse_intimatepov_release_name():
 def test_normalize_site_and_match_text():
     assert normalize_site("Bex.com") == "brazzersexxtra"
     assert normalize_site("Brazzers-Exxtra") == "brazzersexxtra"
+    assert normalize_site("cza") == "czechamateurs"
+    assert normalize_site("psp") == "pornstarspunishment"
     assert normalize_match_text("Belle Étoile") == "belle etoile"
 
 
