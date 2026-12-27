@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import time
 import traceback
 from collections.abc import AsyncIterator
@@ -75,6 +76,7 @@ from .file_crawler import FileScraper, ScrapeClassification, classify_existing_s
 from .image import add_mark
 from .media_resource import MediaResourceContext
 from .nfo import get_nfo_data, write_nfo
+from .scrape_lifecycle import lifecycle
 from .translate import translate_actor, translate_info, translate_title_outline
 from .upscale import upscale_images
 from .utils import (
@@ -175,10 +177,26 @@ class Scraper:
             raise
 
     async def run(self, file_mode: FileMode, movie_list: list[Path] | None) -> None:
+        # 结束事件必须由协程自身的 finally 发出: executor cancel 时 concurrent Future 会先变为
+        # cancelled, 但协程可能仍在收尾, 过早释放运行态会允许下一轮并发启动。
+        outcome = "completed"
+        error: str | None = None
         try:
             await self._run(file_mode, movie_list)
+            if Flags.scrape_interrupted:
+                outcome = "interrupted"
+        except asyncio.CancelledError:
+            outcome = "interrupted"
+            raise
+        except Exception as e:
+            outcome = "error"
+            error = f"{type(e).__name__}: {e}"
+            raise
         finally:
-            await self.crawler_provider.close()
+            try:
+                await self.crawler_provider.close()
+            finally:
+                lifecycle.finish(outcome, error)  # type: ignore[arg-type]
 
     def _skip_session_failed(self, movie_list: list[Path]) -> list[Path]:
         """
@@ -285,6 +303,8 @@ class Scraper:
             signal.label_result.emit(f" 刮削中：0 成功：{Flags.succ_count} 失败：{Flags.fail_count}")
             await save_success_list()  # 保存成功列表
             if signal.stop or Flags.stop_requested:
+                # 标记手动中断, 供轮次结束回调区分正常完成与用户停止
+                Flags.scrape_interrupted = True
                 return
 
         for media_path in movie_paths:
@@ -327,7 +347,8 @@ class Scraper:
             signal.change_buttons_status.emit()
             await self._run(FileMode.Again, new_movie_list)
             return
-        if Switch.AUTO_EXIT in manager.config.switch_on:
+        # 目录监控开启时不自动退出: 监控需要软件保持驻留, 否则第一轮结束即退出
+        if Switch.AUTO_EXIT in manager.config.switch_on and Switch.DIR_MONITOR not in manager.config.switch_on:
             signal.show_log_text(f"{ICON_NOTE} 已启用「刮削后自动退出软件」，5 秒后退出")
             for i in range(5, 0, -1):
                 signal.show_log_text(f" {ICON_TIME} {i} 秒后自动退出…")
@@ -1029,8 +1050,16 @@ class Scraper:
         signal.logs_failed_show.emit(info_str)
 
 
-def start_new_scrape(file_mode: FileMode, movie_list: list[Path] | None = None) -> None:
+def start_new_scrape(file_mode: FileMode, movie_list: list[Path] | None = None, *, source: str = "manual") -> bool:
+    """启动一轮刮削。
+
+    返回是否成功进入执行; 已有一轮在运行（手动/定时/监控/启动自动刮削）时拒绝并返回 False,
+    防止并发轮次互相覆盖全局 Flags 与信号状态。
+    """
+    if not lifecycle.begin(file_mode, movie_list, source):
+        return False
     Flags.stop_requested = False
+    Flags.scrape_interrupted = False
     signal.stop = False
     signal.change_buttons_status.emit()
     signal.exec_set_processbar.emit(0)
@@ -1041,9 +1070,28 @@ def start_new_scrape(file_mode: FileMode, movie_list: list[Path] | None = None) 
                 manager.config, computed.async_client, config_getter=lambda: manager.config
             )
         scraper = Scraper(crawler_provider)
-        executor.submit(scraper.run(file_mode, movie_list))
-    except Exception:
+        # 入口事件用于兜底: 协程在真正开始执行前就被取消时, Scraper.run 的 finally 不会执行
+        entry_started = threading.Event()
+
+        async def _run_scraper() -> None:
+            entry_started.set()
+            await scraper.run(file_mode, movie_list)
+
+        future = executor.submit(_run_scraper())
+
+        def _on_start_future_done(fut) -> None:
+            # 协程从未启动就被取消(启动瞬间点停止): run() 的 finally 不会执行, 这里兜底释放运行态
+            if fut.cancelled() and not entry_started.is_set():
+                lifecycle.finish("interrupted")
+
+        future.add_done_callback(_on_start_future_done)
+        return True
+    except Exception as e:
         signal.show_traceback_log(traceback.format_exc())
+        # 启动失败必须恢复按钮与运行态, 否则后续所有刮削都会被互斥门拒绝
+        lifecycle.finish("error", f"{type(e).__name__}: {e}")
+        signal.reset_buttons_status.emit()
+        return False
 
 
 def get_remain_list() -> bool:

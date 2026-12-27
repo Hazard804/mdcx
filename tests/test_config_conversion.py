@@ -1,7 +1,15 @@
 import json
 from pathlib import Path
 
-from mdcx.config.enums import DownloadableFile, EmbyAction, FixedScrapingType, HDPicSource, KeepableFile, Website
+from mdcx.config.enums import (
+    DownloadableFile,
+    EmbyAction,
+    FixedScrapingType,
+    HDPicSource,
+    KeepableFile,
+    Switch,
+    Website,
+)
 from mdcx.config.models import DEFAULT_FIELD_SITE_PRIORITY, Config
 from mdcx.config.resource_policy import resource_policy
 from mdcx.config.v1 import ConfigV1
@@ -395,3 +403,23 @@ def test_tmdb_key_migration_trims_and_normalizes_invalid_values():
     invalid_data = {"config_version": 4, "tmdb_api_key": 123}
     Config.update(invalid_data)
     assert Config.model_validate(invalid_data).tmdb_api_key == ""
+
+
+def test_dir_monitor_config_defaults_and_switch():
+    """目录监控为附加配置: 旧配置缺少字段时取默认值, 开关默认关闭。"""
+    assert Config().monitor_wait_seconds == 60
+    assert Switch.DIR_MONITOR not in Config().switch_on
+    assert Switch.DIR_MONITOR.value == "dir_monitor"
+    assert Switch.DIR_MONITOR in Switch
+
+    data = {"config_version": 4, "switch_on": ["dir_monitor"], "monitor_wait_seconds": 45}
+    Config.update(data)
+    config = Config.model_validate(data)
+    assert Switch.DIR_MONITOR in config.switch_on
+    assert config.monitor_wait_seconds == 45
+
+    legacy = {"config_version": 4, "switch_on": ["remain_task"]}
+    Config.update(legacy)
+    legacy_config = Config.model_validate(legacy)
+    assert legacy_config.monitor_wait_seconds == 60
+    assert Switch.DIR_MONITOR not in legacy_config.switch_on

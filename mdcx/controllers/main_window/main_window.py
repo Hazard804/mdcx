@@ -47,9 +47,11 @@ from mdcx.config.extend import deal_url, get_movie_path_setting, parse_media_pat
 from mdcx.config.manager import manager
 from mdcx.config.resources import resources
 from mdcx.consts import GITHUB_ISSUES_URL, GITHUB_RELEASES_URL, IS_WINDOWS, LOCAL_VERSION
+from mdcx.core.dir_monitor import DirectoryMonitor
 from mdcx.core.naming import NameRenderOptions, NamingTarget, render_name
 from mdcx.core.network_check import run_network_check
 from mdcx.core.nfo import write_nfo
+from mdcx.core.scrape_lifecycle import lifecycle
 from mdcx.core.scraper import again_search, get_remain_list, start_new_scrape
 from mdcx.crawlers.fc2ppvdb import cookie_str_to_dict, fetch_article_info_with_warmup
 from mdcx.image import PreviewImageLoader
@@ -171,6 +173,7 @@ class MyMAinWindow(QMainWindow):
         self.file_main_open_path = Path()  # 主界面打开的文件路径
         self.json_array: dict[str, ShowData] = {}  # 主界面右侧结果树状数据
         self.preview_request_id = 0  # 主界面图片预览请求序号，用于丢弃过期加载结果
+        self._dir_monitor: DirectoryMonitor | None = None  # 待刮削目录监控（独立守护线程）
 
         self.window_radius = 0  # 窗口四角弧度，为0时表示显示窗口标题栏
         self.window_border = 0  # 窗口描边，为0时表示显示窗口标题栏
@@ -918,6 +921,9 @@ class MyMAinWindow(QMainWindow):
                 signal_qt.show_traceback_log(traceback.format_exc())
         if hasattr(self, "preview_image_loader"):
             self.preview_image_loader.shutdown()
+        if getattr(self, "_dir_monitor", None) is not None:
+            self._dir_monitor.stop()
+            self._dir_monitor = None
         if hasattr(self, "tray_icon"):
             self.tray_icon.hide()
         signal_qt.show_log_text("\n\n\n\n************ 程序正常退出！************\n")
@@ -3465,7 +3471,7 @@ class MyMAinWindow(QMainWindow):
 
     # region 自动刮削
     def auto_scrape(self):
-        if Switch.TIMED_SCRAPE in manager.config.switch_on and self.Ui.pushButton_start_cap.text() == "开始":
+        if Switch.TIMED_SCRAPE in manager.config.switch_on and not lifecycle.is_running():
             time.sleep(0.1)
             timed_interval = manager.config.timed_interval
             self.atuo_scrape_count += 1
@@ -3482,6 +3488,43 @@ class MyMAinWindow(QMainWindow):
         if Switch.AUTO_START in manager.config.switch_on:
             signal_qt.show_log_text("\n\n ℹ️ 已启用「软件启动后自动刮削」！即将开始自动刮削！")
             self.pushButton_start_scrape_clicked()
+
+    # endregion
+
+    # region 待刮削目录监控
+    def _dir_monitor_log(self, text: str) -> None:
+        """监控线程的日志统一走主日志通道（Qt 信号跨线程切回主线程渲染）。"""
+        signal_qt.show_log_text(text)
+
+    def _trigger_dir_monitor_scrape(self) -> bool:
+        """由监控线程调用: 与手动开始共用 start_new_scrape 的互斥门，拒绝并发轮次。"""
+        return start_new_scrape(FileMode.Default, source="monitor")
+
+    def _refresh_dir_monitor(self) -> None:
+        """配置加载/保存后同步监控服务: 开关关闭即停止，开启则保留运行中的实例。
+
+        等待时长、待刮削目录等参数由监控在每轮轮询中从 manager.config 热读取，
+        因此无需在每次保存配置时重建线程；仅关闭开关或连续异常暂停后重启实例。
+        """
+        enabled = Switch.DIR_MONITOR in manager.config.switch_on
+        monitor = self._dir_monitor
+        if not enabled:
+            if monitor is not None:
+                monitor.stop()
+                self._dir_monitor = None
+            return
+        if monitor is not None and monitor.paused:
+            # 连续异常后保存配置视为用户主动恢复
+            monitor.stop()
+            monitor = None
+            self._dir_monitor = None
+        if monitor is None:
+            monitor = DirectoryMonitor(
+                trigger=self._trigger_dir_monitor_scrape,
+                log=self._dir_monitor_log,
+            )
+            self._dir_monitor = monitor
+            monitor.start()
 
     # endregion
 

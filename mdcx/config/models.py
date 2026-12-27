@@ -709,6 +709,8 @@ class Config(BaseModel):
         title="功能开关",
     )
     timed_interval: timedelta = Field(default=timedelta(minutes=30), title="定时器间隔")
+    # 目录监控：检测到合格新增文件后，静默等待该秒数仍无新变化才自动开始一轮刮削
+    monitor_wait_seconds: int = Field(default=60, title="目录监控等待时间（秒）")
     rest_count: int = Field(default=20, title="休息计数")
     rest_time: timedelta = Field(default=timedelta(), title="休息时间")
     # statement: int = Field(default=3, title="声明")

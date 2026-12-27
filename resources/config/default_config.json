@@ -1009,6 +1009,7 @@
     "hide_none"
   ],
   "timed_interval": "PT40M",
+  "monitor_wait_seconds": 60,
   "rest_count": 500,
   "rest_time": "PT20M",
   "tmdb_api_key": ""

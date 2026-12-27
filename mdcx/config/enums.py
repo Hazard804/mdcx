@@ -469,6 +469,7 @@ class Switch(Enum):
     HIDE_CLOSE = "hide_close"
     HIDE_MINI = "hide_mini"
     HIDE_NONE = "hide_none"
+    DIR_MONITOR = "dir_monitor"
     # deperated
     IPV4_ONLY = "ipv4_only"
 
@@ -494,6 +495,7 @@ class Switch(Enum):
             "Hide Close",
             "Hide Mini",
             "Hide None",
+            "目录监控",
         ]
 
 

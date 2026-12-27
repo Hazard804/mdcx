@@ -677,6 +677,13 @@ def save_config(self: "MyMAinWindow"):
     else:
         manager.config.timed_interval = timedelta(minutes=30)  # 默认值
 
+    # 目录监控等待时长（秒），非法输入回退默认值并夹取到 5~3600
+    try:
+        monitor_wait = int(self.Ui.lineEdit_monitor_wait.text().strip())
+    except ValueError:
+        monitor_wait = 60
+    manager.config.monitor_wait_seconds = max(5, min(3600, monitor_wait))
+
     # 开关汇总和其他设置
     show_logs_value = not self.Ui.log_view_request.isHidden()
     switch_actions = get_checkboxes(
@@ -695,6 +702,7 @@ def save_config(self: "MyMAinWindow"):
         (self.Ui.checkBox_hide_menu_icon, Switch.HIDE_MENU),
         (self.Ui.checkBox_dark_mode, Switch.DARK_MODE),
         (self.Ui.checkBox_copy_netdisk_nfo, Switch.COPY_NETDISK_NFO),
+        (self.Ui.checkBox_dir_monitor, Switch.DIR_MONITOR),
     )
 
     # 手动添加 show_logs 设置

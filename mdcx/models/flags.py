@@ -83,6 +83,9 @@ class _Flags:
     success_list: set[Path] = field(default_factory=set)
     stop_other: bool = True  # 非刮削线程停止标识
     stop_requested: bool = False  # 手动停止刮削请求标识
+    # 本轮刮削是否因手动停止而提前结束: 由 Scraper 在识别到停止标志时置位,
+    # 供轮次结束回调区分「正常完成」与「用户中断」(stop_requested 在收尾时序里可能被重置)
+    scrape_interrupted: bool = False
 
     # show
     scrape_like_text: str = ""
@@ -118,6 +121,7 @@ class _Flags:
         self.json_data_dic = {}
         self.img_path = ""
         self.stop_requested = False
+        self.scrape_interrupted = False
 
     def record_failed_file(self, path: Path) -> None:
         """记录本次运行中刮削失败的文件，同一路径只保留一条并更新文件指纹。"""
