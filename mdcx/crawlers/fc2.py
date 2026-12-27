@@ -151,22 +151,131 @@ def getScore(html):  # 获取评分
     return ""
 
 
-async def getTrailer(client, number):  # 获取预告片
+async def getSampleInfo(client, number) -> tuple[str, str]:
+    """FC2 sample 接口: 返回 (带时效参数的预告片直链, 官方海报图)."""
     # FC2 sample 接口返回的是带 mid 参数的临时直链，适合立即下载，不适合长期固化。
     # 注意 path 上的 mid 参数不能丢，否则直链会返回 403。
     req_url = f"https://adult.contents.fc2.com/api/v2/videos/{number}/sample"
     response, error = await client.get_text(req_url)
     if response is None:
-        return ""
+        return "", ""
     try:
         data = json.loads(response)
     except Exception:
-        return ""
-
+        return "", ""
     trailer_url = data.get("path")
-    if isinstance(trailer_url, str) and trailer_url.startswith("http"):
-        return trailer_url
-    return ""
+    poster_url = data.get("poster_image_path")
+    if not isinstance(trailer_url, str) or not trailer_url.startswith("http"):
+        trailer_url = ""
+    if not isinstance(poster_url, str) or not poster_url.startswith("http"):
+        poster_url = ""
+    return trailer_url, poster_url
+
+
+async def getTrailer(client, number):  # 获取预告片
+    trailer_url, _ = await getSampleInfo(client, number)
+    return trailer_url
+
+
+WAYBACK_AVAILABLE_URL = "https://archive.org/wayback/available?url=adult.contents.fc2.com/article/{number}/"
+WAYBACK_SNAPSHOT_URL = "https://web.archive.org/web/{timestamp}id_/https://adult.contents.fc2.com/article/{number}/"
+WAYBACK_BAD_TITLE_PARTS = (
+    "お探しの商品",
+    "Unable to find Product",
+    "429 Too Many Requests",
+    "Just a moment",
+    "请稍候",
+    "ログイン",
+    "登录 fc2",
+    "登入 fc2",
+    "log in",
+    "免费主页",
+    "無料ホームページ",
+    "访问分析",
+    "アクセス解析",
+    "服务器租赁",
+    "レンタルサーバー",
+    "fc2コンテンツマーケット",
+    "attention required",
+)
+# 老版详情页正文一定出现的结构标记, 用于拒绝登录页/错误页
+WAYBACK_ARTICLE_MARKERS = (
+    "販売日",
+    "再生時間",
+    "サンプル",
+    "商品説明",
+    "おすすめ",
+    "items_article",
+    "fc2-ppv",
+    "fc2ppv",
+)
+
+
+async def getWaybackHtml(client, number: str) -> tuple[str, str, str]:
+    """官方详情页已改为登录墙时, 用 Wayback 快照兜底.
+
+    archive.org 在部分代理节点上会 429/503, 所以显式不使用代理; 失败则静默回退到其它来源.
+    """
+    avail_url = WAYBACK_AVAILABLE_URL.format(number=number)
+    response, error = await client.get_text(avail_url, use_proxy=False, retry_count=1)
+    if response is None:
+        return "", "", f"Wayback 可用性查询失败: {error}"
+    try:
+        closest = json.loads(response).get("archived_snapshots", {}).get("closest") or {}
+    except Exception:
+        return "", "", "Wayback 可用性结果解析失败"
+    timestamp = closest.get("timestamp") if closest.get("available") else None
+    if not timestamp:
+        return "", "", "Wayback 无可用快照"
+    snapshot_url = WAYBACK_SNAPSHOT_URL.format(timestamp=timestamp, number=number)
+    html, error = await client.get_text(
+        snapshot_url,
+        use_proxy=False,
+        retry_count=1,
+        headers={"Accept-Language": "ja-JP,ja;q=0.9"},
+    )
+    if html is None:
+        return "", snapshot_url, f"Wayback 快照请求失败: {error}"
+    return html, snapshot_url, ""
+
+
+def getWaybackTitle(html, number: str) -> str:
+    """老版 FC2 页面标题: '... 完整标题 FC2-PPV-613124' 或更早的裸标题."""
+    title = getPageTitle(html)
+    if not title:
+        return ""
+    lowered = title.casefold()
+    if any(part.casefold() in lowered for part in WAYBACK_BAD_TITLE_PARTS):
+        return ""
+    # 只认真正包含该番号的详情页, 避免把官方登录页/错误页当成老版内容
+    raw = etree.tostring(html, encoding="unicode", method="html")
+    raw_lower = raw.casefold()
+    if number not in raw or not any(marker.casefold() in raw_lower for marker in WAYBACK_ARTICLE_MARKERS):
+        return ""
+    title = re.sub(
+        rf"\s*[-|｜]?\s*FC2[-_ ]?PPV[-_ ]?{re.escape(number)}\s*$",
+        "",
+        title,
+        flags=re.I,
+    ).strip()
+    if not title or title.upper() == "FC2":
+        return ""
+    return title
+
+
+def getWaybackRuntime(html) -> str:
+    """老版页面的 再生時間 兜底解析, 如 01:02 或 01:02:03."""
+    runtime = getRuntime(html)
+    if runtime:
+        return runtime
+    text = html.xpath("string(//body)")
+    match = re.search(r"再生時間\s*[:：]?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?", text or "")
+    if not match:
+        return ""
+    hours, minutes, seconds = match.groups()
+    if seconds is not None:
+        return str(int(hours) * 60 + int(minutes))
+    return str(int(hours) * 60 + int(minutes)) if int(minutes) < 60 else str(int(hours))
 
 
 def getMosaic(tag, title):  # 获取马赛克
@@ -205,27 +314,53 @@ class Fc2Crawler(BaseCrawler):
             raise CralwerException(f"网络请求错误: {error}")
         html_info = etree.fromstring(html_content, etree.HTMLParser())
 
+        # 官方详情页现在会 302 到 fc2.com 登录页; 用 Wayback 快照兜底(不改全局代理)
+        wayback_error = ""
+        if not ctx.input.appoint_url and not isDetailPage(html_info) and not isNotFoundPage(html_info):
+            wayback_html, wayback_url, wayback_error = await getWaybackHtml(self.async_client, number)
+            if wayback_html:
+                try:
+                    snapshot_info = etree.fromstring(wayback_html, etree.HTMLParser())
+                except Exception:
+                    snapshot_info = None
+                if snapshot_info is not None and (
+                    isDetailPage(snapshot_info) or getWaybackTitle(snapshot_info, number)
+                ):
+                    html_info = snapshot_info
+                    if wayback_url and wayback_url not in ctx.debug_info.detail_urls:
+                        ctx.debug_info.detail_urls.append(wayback_url)
+                    ctx.debug(f"官方详情页不可用, 使用 Wayback 快照: {wayback_url}")
+
         if isNotFoundPage(html_info):
             raise CralwerException("搜索结果: 未匹配到番号！")
-        if not isDetailPage(html_info):
-            raise CralwerException("数据获取失败: 未进入影片详情页！")
+        is_detail = isDetailPage(html_info)
+        wayback_title = "" if is_detail else getWaybackTitle(html_info, number)
+        if not is_detail and not wayback_title:
+            reason = "数据获取失败: 未进入影片详情页！"
+            if wayback_error:
+                reason += f"（Wayback: {wayback_error}）"
+            raise CralwerException(reason)
 
-        title = getTitle(html_info)
+        title = getTitle(html_info) if is_detail else wayback_title
         if not title:
             raise CralwerException("数据获取失败: 未获取到title！")
 
-        cover_url, extrafanart = getCover(html_info)
+        cover_url, extrafanart = getCover(html_info) if is_detail else ("", [])
+        trailer, sample_poster = await getSampleInfo(self.async_client, number)
+        if "http" not in cover_url and sample_poster:
+            cover_url = sample_poster
         if "http" not in cover_url:
             raise CralwerException("数据获取失败: 未获取到cover！")
 
-        tag = getTag(html_info)
-        release = getRelease(html_info)
-        trailer = await getTrailer(self.async_client, number)
+        tag = getTag(html_info) if is_detail else ""
+        release = getRelease(html_info) if is_detail else ""
+        runtime = getRuntime(html_info) if is_detail else getWaybackRuntime(html_info)
+        outline = getOutline(html_info) if is_detail else ""
         ctx.debug("预告片: 已获取到带时效参数的临时链接" if trailer else "预告片: 未获取到临时下载链接")
         if trailer:
             signal.show_log_text(f" {ICON_WARN} FC2 预告片链接带时效参数，仅适合立即下载，不建议长期复用远程链接")
 
-        studio = getStudio(html_info)
+        studio = getStudio(html_info) if is_detail else ""
         actor = studio if FieldRule.FC2_SELLER in manager.config.fields_rule else ""
         tag = tag.replace("無修正,", "").replace("無修正", "").strip(",")
         data = CrawlerData(
@@ -233,19 +368,19 @@ class Fc2Crawler(BaseCrawler):
             title=title,
             originaltitle=title,
             actors=split_csv(actor),
-            outline=getOutline(html_info),
-            originalplot=getOutline(html_info),
+            outline=outline,
+            originalplot=outline,
             tags=split_csv(tag),
             release=release,
             year=release[:4],
-            runtime=getRuntime(html_info),
+            runtime=runtime,
             score=getScore(html_info),
             series="FC2系列",
             directors=[],
             studio=studio,
             publisher=studio,
             thumb=cover_url,
-            poster=getCoverSmall(html_info),
+            poster=getCoverSmall(html_info) if is_detail else "",
             extrafanart=extrafanart,
             trailer=trailer,
             image_download=False,

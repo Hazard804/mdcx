@@ -281,6 +281,21 @@ def _prefix_is_valid(prefix: str) -> bool:
     return True
 
 
+def _known_site_from_prefix(prefix: str) -> str | None:
+    """从带额外噪音的欧美文件名前缀里提取已知站点（如 ``eporner.com - [id]``）."""
+    if not prefix or _JAPANESE_CODE_RE.search(prefix):
+        return None
+    tokens = [token for token in re.split(r"[._\-\s\[\]()【】]+", prefix) if token]
+    if not tokens:
+        return None
+    for take in (2, 1):
+        if len(tokens) >= take:
+            candidate = " ".join(tokens[:take])
+            if is_known_western_site(candidate):
+                return candidate
+    return None
+
+
 def parse_western_stem(stem: str, *, source: str = "文件名") -> WesternName | None:
     """解析「站点.日期.标题」结构的欧美文件名片段（不含扩展名也可以）."""
     if not stem:
@@ -288,7 +303,8 @@ def parse_western_stem(stem: str, *, source: str = "文件名") -> WesternName |
 
     for match in _DATE_RE.finditer(stem):
         prefix = stem[: match.start()].strip(" ._-[]()【】")
-        if not _prefix_is_valid(prefix):
+        site = _known_site_from_prefix(prefix) or (prefix if _prefix_is_valid(prefix) else None)
+        if not site:
             continue
         resolved = _resolve_date(match["year"], match["month"], match["day"])
         if resolved is None:
@@ -297,8 +313,8 @@ def parse_western_stem(stem: str, *, source: str = "文件名") -> WesternName |
         raw_name = stem[match.end() :].strip(" ._-[]()【】")
         cleaned_name = clean_western_name(raw_name)
         return WesternName(
-            site=prefix,
-            site_norm=normalize_site(prefix),
+            site=site,
+            site_norm=normalize_site(site),
             date=iso_date,
             date_short=short_date,
             name=cleaned_name,

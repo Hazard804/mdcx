@@ -114,6 +114,7 @@ class ManualConfig:
         "esp": "EuroSexParties",
         "ete": "EuroTeenErotica",
         "ext": "ExxxtraSmall",
+        "eporner": "Eporner",
         "fams": "FamilyStrokes",
         "faq": "FirstAnalQuest",
         "fds": "FakeDrivingSchool",
