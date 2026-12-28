@@ -1,0 +1,76 @@
+name: Retry Release on macOS Runner Queue
+
+on:
+  workflow_run:
+    workflows: ["Build and Release with Python3.13"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "要检查的发布 workflow run ID"
+        required: true
+      dry_run:
+        description: "只检查是否满足重试条件，不触发新的发布运行"
+        required: false
+        default: "false"
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Retry when macOS hosted runner was not acquired
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.inputs.run_id || github.event.workflow_run.id }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+        run: |
+          set -euo pipefail
+          run_json=$(gh api "repos/$REPO/actions/runs/$RUN_ID")
+          conclusion=$(jq -r '.conclusion // ""' <<<"$run_json")
+          event=$(jq -r '.event // ""' <<<"$run_json")
+          ref=$(jq -r '.head_branch // ""' <<<"$run_json")
+          sha=$(jq -r '.head_sha // ""' <<<"$run_json")
+
+          if [ "$conclusion" != "failure" ]; then
+            echo "run $RUN_ID conclusion=$conclusion, 不重试"
+            exit 0
+          fi
+          case "$event" in
+            push|workflow_dispatch) ;;
+            *) echo "event=$event 不在自动重试范围"; exit 0 ;;
+          esac
+          if [[ ! "$ref" =~ ^220[0-9]+$ ]]; then
+            echo "ref=$ref 不是发布 tag，不自动重试"
+            exit 0
+          fi
+
+          # 只处理 macOS 作业因拿不到托管 runner 被取消（从未启动过步骤、runner_id=0）的情况；
+          # 真正的构建失败必须暴露出来，不能靠重试掩盖。
+          jobs_json=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100")
+          queued_macos=$(jq '[.jobs[] | select(.name | startswith("build-app (macos")) | select(.conclusion == "cancelled" and ((.runner_id // 0) == 0))] | length' <<<"$jobs_json")
+          if [ "$queued_macos" -eq 0 ]; then
+            echo "未发现 macOS runner 排队取消的作业，不重试"
+            exit 0
+          fi
+
+          now=$(date -u +%s)
+          recent_runs=$(gh run list --repo "$REPO" --workflow release.yml --limit 50 --json headSha,createdAt)
+          recent=$(jq --arg sha "$sha" --argjson now "$now" \
+            '[.[] | select(.headSha == $sha) | select((.createdAt | fromdateiso8601) >= ($now - 7200))] | length' <<<"$recent_runs")
+          if [ "$recent" -ge 5 ]; then
+            echo "提交 $sha 2 小时内已有 $recent 次运行，达到重试上限，停止自动重试"
+            exit 0
+          fi
+
+          echo "检测到 macOS runner 排队失败：run=$RUN_ID ref=$ref sha=$sha，2 小时内已有 $recent 次运行，准备重新触发"
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "dry_run=true，跳过实际触发"
+            exit 0
+          fi
+          gh workflow run release.yml --repo "$REPO" --ref "$ref" -f tag="$ref"
+          echo "已重新触发 Build and Release with Python3.13（ref=$ref，tag=$ref）"
