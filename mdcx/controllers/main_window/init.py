@@ -264,7 +264,7 @@ def Init_Singal(self: "MyMAinWindow"):
     def n(a): ...  # mousePressEvent 的返回值必须是 None, 用这个包装一下
 
     self.Ui.label_download_actor_zip.mousePressEvent = lambda ev: n(
-        webbrowser.open("https://github.com/moyy996/AVDC/releases/tag/%E5%A4%B4%E5%83%8F%E5%8C%85-2")
+        webbrowser.open(f"{GITHUB_RELEASES_URL}/tag/%E5%A4%B4%E5%83%8F%E5%8C%85-2")
     )
     self.Ui.label_download_sub_zip.mousePressEvent = lambda ev: n(
         webbrowser.open("https://www.dropbox.com/sh/vkbxawm6mwmwswr/AADqZiF8aUHmK6qIc7JSlURIa")

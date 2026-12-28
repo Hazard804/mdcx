@@ -42,6 +42,30 @@ PHASH_MAX_DISTANCE = 10
 # 候选哈希条目自带时长时的容差（秒），抵消容器时长取整差异
 PHASH_DURATION_TOLERANCE = 2
 MAX_PERFORMER_NAMES = 6
+# 录屏/相机默认文件名（video_2024-02-04_21-54-49.mp4）里的这类通用词不能当站点证据，
+# 否则 "video" 会通过包含匹配命中 DBM Video、Sensational Video 等无关片商并被误认为命中
+GENERIC_SITE_WORDS = frozenset(
+    {
+        "video",
+        "videos",
+        "movie",
+        "movies",
+        "scene",
+        "scenes",
+        "clip",
+        "clips",
+        "film",
+        "films",
+        "xxx",
+        "porn",
+        "new",
+        "full",
+        "sample",
+        "preview",
+        "final",
+        "part",
+    }
+)
 
 
 def similarity(a, b):
@@ -337,6 +361,9 @@ def _site_matches(item: dict, site_norm: str) -> bool:
     """站点名归一化后做包含匹配（双向包含，展开缩写并去掉域名后缀）."""
     if not site_norm:
         return True
+    if site_norm in GENERIC_SITE_WORDS:
+        # 通用词（常见于录屏/相机默认文件名）不构成站点证据
+        return False
     for raw_name in _candidate_site_names(item):
         candidate = normalize_site(raw_name)
         if not candidate:

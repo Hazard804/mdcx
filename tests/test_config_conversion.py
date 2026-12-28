@@ -166,6 +166,7 @@ def test_config_default_site_priorities_follow_current_frontend_defaults():
         Website.JAVARCHIVE,
         Website.LIBREDMM,
         Website.AVWIKIDB,
+        Website.R18DEV,
     ]
     assert config.website_wuma == [
         Website.MISSAV,
@@ -209,6 +210,7 @@ def test_config_default_site_priorities_follow_current_frontend_defaults():
         Website.JAVARCHIVE,
         Website.LIBREDMM,
         Website.AVWIKIDB,
+        Website.R18DEV,
     ]
     assert config.get_type_field_config(FixedScrapingType.FC2, CrawlerResultFields.TITLE).site_prority == [
         Website.MMTV,

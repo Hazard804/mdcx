@@ -24,7 +24,7 @@
 
 ## 构建
 
-> 一般情况请勿自行构建, 至 [Release](https://github.com/sqzw-x/mdcx/releases) 下载最新版
+> 一般情况请勿自行构建, 至 [Release](https://github.com/HG6chan/mdcx/releases) 下载最新版
 
 ### Windows 7
 

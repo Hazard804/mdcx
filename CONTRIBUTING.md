@@ -9,7 +9,7 @@
 ### clone
 
 ```bash
-git clone https://github.com/sqzw-x/mdcx.git
+git clone https://github.com/HG6chan/mdcx.git
 cd mdcx
 uv sync --all-extras --dev
 uv run pre-commit install

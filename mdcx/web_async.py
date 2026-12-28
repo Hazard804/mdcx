@@ -123,6 +123,9 @@ _HOST_THROTTLE_PROFILES: dict[str, dict[str, float | int | bool]] = {
     },
     "www.dmm.co.jp": {"max_concurrency": 3, "cooldown_base": 20.0, "cooldown_max": 90.0, "max_wait": 25.0},
     "www.dmm.com": {"max_concurrency": 3, "cooldown_base": 20.0, "cooldown_max": 90.0, "max_wait": 25.0},
+    # 7mmtv 高并发搜索时会间歇性把有效番号返回成「未匹配到番号」（实测 10 并发中 1 次），
+    # 限制同域并发，并用主域名键同时覆盖 7mmtv.sx 与 www.7mmtv.sx
+    "7mmtv.sx": {"max_concurrency": 3, "cooldown_base": 5.0, "cooldown_max": 30.0, "max_wait": 35.0},
     # ThePornDB 的 429 来自 Cloudflare 的 IP 计数窗口，常规指数退避（2~11s）会落在
     # 同一个窗口里反复撞限流，并发请求各自退避再同时重试还会形成二次冲击。
     # 这里让同主机共享冷却，并给 2 次重试机会。max_wait 必须大于 cooldown_max，
@@ -887,6 +890,10 @@ class AsyncWebClient:
         throttle = self.host_throttles.get(host)
         if throttle is not None:
             return throttle
+        # 主域名键覆盖其子域名（如 7mmtv.sx 同时覆盖 www.7mmtv.sx）
+        for profile_host, profile_throttle in self.host_throttles.items():
+            if host.endswith("." + profile_host):
+                return profile_throttle
         family = AsyncWebLimiters.family_key(host)
         return self.host_family_throttles.get(family) if family else None
 

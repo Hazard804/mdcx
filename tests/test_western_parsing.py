@@ -33,6 +33,14 @@ def test_parse_western_stem_handles_separators_and_abbreviations(stem, site_norm
     assert parsed.name == name
 
 
+def test_parse_western_stem_recognizes_known_site_with_extra_prefix_noise():
+    parsed = parse_western_stem("eporner.com - [2FUI8W8A0ZK] 2021.05.08 2160p")
+    assert parsed is not None
+    assert parsed.site_norm == "eporner"
+    assert parsed.date == "2021-05-08"
+    assert parse_western_path("D:/videos/eporner.com - [2FUI8W8A0ZK] 2021.05.08 2160p.mp4") is not None
+
+
 @pytest.mark.parametrize(
     "stem",
     [

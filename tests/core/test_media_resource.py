@@ -542,3 +542,34 @@ async def test_media_resource_context_dmm_validation_uses_configured_retry_count
 
     request_url = "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/1sdjs00093/1sdjs00093ps.jpg?w=120&h=90"
     assert calls == [request_url, request_url]
+
+
+@pytest.mark.asyncio
+async def test_media_resource_context_retries_download_when_image_conversion_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    calls: list[str] = []
+
+    async def fake_request(method: str, url: str, **kwargs):
+        assert method == "GET"
+        calls.append(url)
+        if len(calls) == 1:
+            return _FakeResponse(url, b"corrupted-image-bytes"), ""
+        return _FakeResponse(url, _jpeg_bytes((24, 36))), ""
+
+    monkeypatch.setattr(manager.computed.async_client, "request", fake_request)
+
+    context = MediaResourceContext()
+    try:
+        url = "https://example.test/thumb.webp"
+        file_path = tmp_path / "thumb.jpg"
+
+        assert await context.save_image(url, file_path, tmp_path) is True
+        with Image.open(file_path) as img:
+            assert img.format == "JPEG"
+            assert img.size == (24, 36)
+    finally:
+        context.close()
+
+    assert calls == ["https://example.test/thumb.webp", "https://example.test/thumb.webp"]

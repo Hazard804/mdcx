@@ -26,6 +26,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
 from parsel import Selector
 
+from ..config.enums import FieldRule
 from ..config.manager import manager
 from ..config.models import Website
 from .base import (
@@ -98,6 +99,10 @@ INFO_LABELS = (
     "卖家",
     "日期",
     "时长",
+    # FC2 模板（javarchive 的 FC2 页用 販売日 / 販売者 / 再生時間）
+    "販売日",
+    "販売者",
+    "再生時間",
     # 英文模板: 自动搜索不抓字幕版, 这里保留解析是为了 appoint_url 直指英文页时仍能取到数据
     "Release Date",
     "Director",
@@ -140,13 +145,18 @@ def split_info_line(line: str) -> tuple[str, str]:
     兼容四种写法: 制表符(日文模板)、全角冒号(中文模板)、【影片名称】xxx(无分隔符),
     以及空格分隔的老帖(公開日 2016-08-16 / 女優タイプ熟女 美脚).
     """
-    for separator in ("\t", "：", ":"):
+    for separator in ("\t", "："):
         label, found, value = line.partition(separator)
         if found:
             return clean_text(label), clean_text(value)
+    # 先按已知字段名匹配, 避免把 "再生時間 01:02" 里的冒号当成字段分隔符
     match = INFO_LABEL_RE.match(line)
     if match:
-        return clean_text(match["label"]), clean_text(match["value"])
+        return clean_text(match["label"]), clean_text(match["value"]).lstrip(":：").strip()
+    for separator in (":",):
+        label, found, value = line.partition(separator)
+        if found:
+            return clean_text(label), clean_text(value)
     # 中文视频站模板没有分隔符, 字段名本身带书名号
     match = re.match(r"^(【[^】]{1,10}】)\s*(.*)$", line)
     if match:
@@ -220,6 +230,22 @@ def parse_runtime(value: str) -> str:
     return numbers[0] if numbers else ""
 
 
+def parse_fc2_runtime(value: str) -> str:
+    """FC2 页的 再生時間 常见两种写法: '01:02'(时:分) 与 '85:29'(分:秒)."""
+    text = clean_text(value)
+    clock = CLOCK_RE.fullmatch(text)
+    if not clock or clock.group(3) is not None:
+        return parse_runtime(text)
+    first, second = clock.groups()[:2]
+    first_num, second_num = int(first), int(second)
+    # FC2 短视频常见 '01:02' 表示 1 小时 2 分; 超过 12 的两位数字按分钟处理
+    if len(first) <= 2 and first_num <= 12 and second_num < 60:
+        total = first_num * 60 + second_num
+    else:
+        total = first_num + (1 if second_num >= 30 else 0)
+    return str(total) if total > 0 else ""
+
+
 def split_multi(value: str) -> list[str]:
     """按站点使用的多种分隔符拆分多值字段并保序去重."""
     items = (clean_text(item) for item in re.split(r"[｜|,，、/]", value or ""))
@@ -229,9 +255,13 @@ def split_multi(value: str) -> list[str]:
 def parse_actors(info: dict[str, str]) -> list[str]:
     """演员只取显式字段, 不在标题里猜测, 避免把片名里的词误判成人名."""
     value = field_value(info, "出演者", "出演", "女優名", "女优名", "【出演女优】", "Actress")
-    if not value or value in {"无名", "無名", "不明"}:
-        return []
-    return split_multi(value)
+    if value and value not in {"无名", "無名", "不明"}:
+        return split_multi(value)
+    # FC2 无演员时沿用其它 FC2 爬虫的规则: 勾选 fc2_seller 才用卖家名当演员
+    seller = field_value(info, "販売者", "卖家")
+    if seller and FieldRule.FC2_SELLER in manager.config.fields_rule:
+        return split_multi(seller)
+    return []
 
 
 def parse_all_actors(info: dict[str, str]) -> list[str]:
@@ -281,10 +311,21 @@ def exact_number_match(title: str, number: str) -> re.Match[str] | None:
 
 def number_pattern(number: str) -> re.Pattern[str] | None:
     """把番号拆成字母数字块, 允许块间出现分隔符差异(如 FC2-PPV-5006586 / FC2PPV 5006586)."""
+    # 含中文等非 ASCII 字符的输入（如 "12 可爱兔女郎"）不能拆成字母数字块，否则只剩 "12"，
+    # 会被拿去匹配 TBW-12 之类的无关标题；这类输入只允许精确匹配
+    if re.search(r"[^\x00-\x7F]", number or ""):
+        return None
     chunks = re.findall(r"[0-9A-Z]+", (number or "").upper())
     if not chunks:
         return None
-    body = r"[-_ ]*".join(re.escape(chunk) for chunk in chunks)
+    # MDCx 内部的 FC2 番号是 FC2-<纯数字>(没有 PPV), 而站点标题常写成 FC2 PPV <数字> 或 FC2PPV <数字>
+    if chunks[0] == "FC2":
+        rest = chunks[1:]
+        if rest and rest[0] == "PPV":
+            rest = rest[1:]
+        body = r"FC2[-_ ]*(?:PPV)?[-_ ]*" + r"[-_ ]*".join(re.escape(chunk) for chunk in rest)
+    else:
+        body = r"[-_ ]*".join(re.escape(chunk) for chunk in chunks)
     return re.compile(rf"(?<![0-9A-Z]){body}(?![0-9A-Z])", re.IGNORECASE)
 
 
@@ -324,8 +365,17 @@ def clean_title(title: str, number: str) -> str:
         return ""
     match = match_number(text, number)
     if not match:
-        return text
+        # 个别 FC2 页的 first_des 只写了裸数字番号(如 "1572008 小西..."), 去掉开头数字
+        fc2 = re.fullmatch(r"(?i)FC2(?:[-_ ]*PPV)?[-_ ]*(\d{3,})", clean_text(number))
+        if fc2 and (bare := re.match(rf"^{re.escape(fc2.group(1))}(?=[\s\-_/|:：·・]|$)", text)):
+            match = bare
+        else:
+            return text
     rest = text[match.end() :].lstrip(" -_/|:：·・")
+    # 个别 FC2 页标题把番号写了两遍: "FC2 PPV 1572008 1572008 小西..."
+    fc2 = re.fullmatch(r"(?i)FC2(?:[-_ ]*PPV)?[-_ ]*(\d{3,})", clean_text(number))
+    if fc2:
+        rest = re.sub(rf"^{re.escape(fc2.group(1))}(?=[\s\-_/|:：·・]|$)\s*", "", rest)
     rest = VERSION_WORD_RE.sub("", rest).strip()
     return rest or text
 
@@ -409,7 +459,7 @@ class JavarchiveParser(DetailPageParser):
     async def release(self, ctx, html) -> FieldRes:
         # 只用发行类字段, 不拿列表页/文章发布日兜底, 也不使用早于发售日的 配信開始日
         info = parse_info_map(html)
-        for label in ("発売日", "商品発売日", "公開日", "Release Date", "日期"):
+        for label in ("発売日", "商品発売日", "販売日", "公開日", "Release Date", "日期"):
             release = parse_date(field_value(info, label))
             if release:
                 return release
@@ -422,12 +472,16 @@ class JavarchiveParser(DetailPageParser):
 
     @override
     async def runtime(self, ctx, html) -> FieldRes:
-        return parse_runtime(field_value(parse_info_map(html), "収録時間", "时长", "Runtime"))
+        info = parse_info_map(html)
+        runtime = field_value(info, "収録時間", "时长", "Runtime")
+        if runtime:
+            return parse_runtime(runtime)
+        return parse_fc2_runtime(field_value(info, "再生時間"))
 
     @override
     async def studio(self, ctx, html) -> FieldRes:
         # 卖家 是 FC2 模板里对应的制作方; 英文模板只用 Maker, 不用 Studio(见下方说明)
-        return field_value(parse_info_map(html), "メーカー", "制作", "卖家", "Maker")
+        return field_value(parse_info_map(html), "メーカー", "制作", "販売者", "卖家", "Maker")
 
     @override
     async def publisher(self, ctx, html) -> FieldRes:
@@ -497,12 +551,18 @@ class JavarchiveCrawler(BaseCrawler):
         path = quote(unquote(parts.path), safe="/")
         return urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
 
+    @staticmethod
+    def _search_keyword(number: str) -> str:
+        """FC2 用纯数字检索: 站点按空格分词, 带 FC2/PPV 前缀反而返回大量模糊结果."""
+        match = re.fullmatch(r"(?i)FC2(?:[-_ ]*PPV)?[-_ ]*(\d{3,})", clean_text(number))
+        return match.group(1) if match else clean_text(number)
+
     @override
     async def _generate_search_url(self, ctx) -> list[str] | str | None:
         number = clean_text(ctx.input.number)
         if not number:
             raise CralwerException("番号为空")
-        return f"{self.base_url}{SEARCH_PATH}?q={quote(number)}"
+        return f"{self.base_url}{SEARCH_PATH}?q={quote(self._search_keyword(number))}"
 
     @override
     async def _search(self, ctx, search_urls: list[str]) -> list[str] | None:

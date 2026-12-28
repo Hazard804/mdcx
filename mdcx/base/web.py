@@ -821,7 +821,12 @@ def check_version() -> int | None:
                 continue
 
             try:
-                latest_version = int(str(response.json()["tag_name"]).strip())
+                # Release tag 可能是 "220261221-r18dev" 这类带后缀的格式, 只取前导日期版本号比较
+                tag_name = str(response.json()["tag_name"]).strip()
+                match = re.match(r"(\d+)", tag_name)
+                if not match:
+                    raise ValueError(f"invalid tag: {tag_name}")
+                latest_version = int(match.group(1))
                 return latest_version
             except Exception:
                 signal.show_log_text(f" {ICON_WARN} 检查更新失败: {brief(response.text)}")

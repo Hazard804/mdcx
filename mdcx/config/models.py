@@ -170,6 +170,7 @@ DEFAULT_FIELD_SITE_PRIORITY = [
     Website.JAVARCHIVE,
     Website.LIBREDMM,
     Website.AVWIKIDB,
+    Website.R18DEV,
 ]
 
 
@@ -390,6 +391,7 @@ class Config(BaseModel):
             Website.JAVARCHIVE,
             Website.LIBREDMM,
             Website.AVWIKIDB,
+            Website.R18DEV,
         ],
         title="有码网站源",
     )

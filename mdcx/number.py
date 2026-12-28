@@ -8,7 +8,7 @@ from .utils.western import normalize_site, parse_western_stem
 
 UNCENSORED_DIGIT_NUMBER_PATTERN = re.compile(r"^(?P<head>\d{6})(?P<sep>[-_])(?P<tail>\d{2,4})$", re.IGNORECASE)
 UNCENSORED_DIGIT_NUMBER_PREFIX_PATTERN = re.compile(
-    r"^(?P<prefix>1pondo|1pon|10musume|caribbeancom|caribbeancompr|carib|pacopacomama|pacoma|paco)[-_ ]*"
+    r"^(?P<prefix>1pondo|1pon|10musume|10mu|caribbeancom|caribbeancompr|carib|pacopacomama|pacoma|paco)[-_ ]*"
     r"(?P<head>\d{6})(?P<sep>[-_])(?P<tail>\d{2,4})$",
     re.IGNORECASE,
 )
