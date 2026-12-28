@@ -4,7 +4,9 @@ import pytest
 from parsel import Selector
 
 import mdcx.crawlers.avbase_new as avbase_module
-from mdcx.crawlers.avbase_new import AvbaseCrawler
+from mdcx.config.enums import Language
+from mdcx.crawlers.avbase_new import AvbaseCrawler, number_matches_work
+from mdcx.crawlers.base import CralwerException
 from mdcx.models.types import CrawlerInput
 
 
@@ -257,3 +259,71 @@ async def test_sanitize_extrafanart_urls_falls_back_to_full_validation_when_rand
         "https://pics.dmm.co.jp/digital/video/pred00816/badextra.jpg",
         "https://pics.dmm.co.jp/digital/video/pred00816/sample3.jpg",
     ]
+
+
+@pytest.mark.parametrize(
+    ("number", "work_id", "expected"),
+    [
+        ("ABP-123", "ABP-123", True),
+        ("abp_123", "ABP-123", True),
+        ("259LUXU-1111", "LUXU-1111", True),
+        ("259LUXU-1111", "LUXU-1112", False),
+        ("03-08", "TEN1-3-8", False),
+        ("", "ABP-123", False),
+    ],
+)
+def test_number_matches_work_requires_same_number(number: str, work_id: str, expected: bool):
+    assert number_matches_work(number, work_id) is expected
+
+
+def _input_with_number(number: str) -> CrawlerInput:
+    return CrawlerInput(
+        appoint_number="",
+        appoint_url="",
+        file_path=None,
+        mosaic="",
+        number=number,
+        short_number=number,
+        language=Language.JP,
+        org_language=Language.JP,
+    )
+
+
+@pytest.mark.asyncio
+async def test_parse_search_page_picks_matching_work_when_search_is_fuzzy():
+    crawler = AvbaseCrawler(client=None)
+    ctx = crawler.new_context(_input_with_number("ABP-123"))
+    html = _html_with_next_data(
+        {
+            "props": {
+                "pageProps": {
+                    "works": [
+                        {"prefix": "prestige", "work_id": "ABP-124"},
+                        {"prefix": "prestige", "work_id": "ABP-123"},
+                    ]
+                }
+            }
+        }
+    )
+
+    urls = await crawler._parse_search_page(ctx, Selector(text=html), "https://www.avbase.net/works?q=ABP-123")
+
+    assert urls == ["https://www.avbase.net/works/prestige:ABP-123"]
+
+
+@pytest.mark.asyncio
+async def test_parse_search_page_rejects_fuzzy_results_not_matching_number():
+    crawler = AvbaseCrawler(client=None)
+    ctx = crawler.new_context(_input_with_number("03-08"))
+    html = _html_with_next_data(
+        {
+            "props": {
+                "pageProps": {
+                    "works": [{"prefix": "ten1", "work_id": "TEN1-3-8"}],
+                }
+            }
+        }
+    )
+
+    with pytest.raises(CralwerException, match="搜索结果均与番号不匹配"):
+        await crawler._parse_search_page(ctx, Selector(text=html), "https://www.avbase.net/works?q=03-08")

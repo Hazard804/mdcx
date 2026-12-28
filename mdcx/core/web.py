@@ -989,9 +989,7 @@ async def thumb_download(
                         Flags.file_done_dic[result.number].update({"thumb": thumb_final_path})
                     other.thumb_marked = False
                     result.thumb_from = "剧照兜底"
-                    LogBuffer.log().write(
-                        f"\n ⚠️ 缩略图不可用，已用剧照兜底  {seconds(get_used_time(start_time))} "
-                    )
+                    LogBuffer.log().write(f"\n ⚠️ 缩略图不可用，已用剧照兜底  {seconds(get_used_time(start_time))} ")
                     LogBuffer.log().write(
                         f"\n ✅ 缩略图完成 {image_from_label(result.thumb_from)}  {seconds(get_used_time(start_time))} "
                     )

@@ -95,3 +95,16 @@ async def test_register_success_drops_penalty_after_cooldown():
 def test_throttle_retries_default_and_override():
     assert _new_throttle().throttle_retries == 1
     assert _new_throttle(throttle_retries=2).throttle_retries == 2
+
+
+def test_7mmtv_throttle_profile_waits_long_enough():
+    profile = _HOST_THROTTLE_PROFILES["7mmtv.sx"]
+    assert profile["max_concurrency"] == 3
+    # 冷却期内要等到恢复而不是直接判超时, 否则刮削会被误判成失败
+    assert profile["max_wait"] > profile["cooldown_max"]
+
+
+def test_subdomain_inherits_host_throttle_profile():
+    client = AsyncWebClient(timeout=5, retry=1)
+    assert client._resolve_host_throttle("www.7mmtv.sx") is client._resolve_host_throttle("7mmtv.sx")
+    assert client._resolve_host_throttle("not7mmtv.sx") is None

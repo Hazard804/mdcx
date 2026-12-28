@@ -26,6 +26,7 @@ def test_get_file_number_prefers_longer_escape_strings():
         (r"D:/test/caribbeancom-031426-001.mp4", "031426-001"),
         (r"D:/test/pacopacomama_031726_100.mp4", "031726_100"),
         (r"D:/test/10musume_031426_01.mp4", "031426_01"),
+        (r"D:/test/10mu_031426_01.mp4", "031426_01"),
     ],
 )
 def test_get_file_number_normalizes_uncensored_digit_numbers(raw_number: str, expected_number: str):

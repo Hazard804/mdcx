@@ -7,9 +7,19 @@ release_date / runtime_minutes / images.jacket_image / sample.high.
 """
 
 from typing import Any, override
+from urllib.parse import quote
 
 from ..config.enums import Website
 from .base import BaseCrawler, Context, CralwerException, CrawlerData
+
+BASE_URL = "https://r18.dev"
+DETAIL_PATH = "/videos/vod/movies/detail/-/dvd_id={number}/json"
+# r18.dev 前面有 Cloudflare: 带浏览器指纹但 TLS 非浏览器的请求会被 403, 用朴素 UA 反而正常
+API_HEADERS = {
+    "User-Agent": "python-httpx/0.28.1",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+}
 
 
 def _text(value: Any) -> str:
@@ -38,15 +48,7 @@ class R18devCrawler(BaseCrawler):
     @classmethod
     @override
     def base_url_(cls) -> str:
-        return "https://r18.dev"
-
-    @staticmethod
-    def _api_headers() -> dict[str, str]:
-        return {
-            "User-Agent": "python-httpx/0.28.1",
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Language": "en-US,en;q=0.9",
-        }
+        return BASE_URL
 
     @override
     async def _run(self, ctx: Context):
@@ -54,13 +56,12 @@ class R18devCrawler(BaseCrawler):
         if not number:
             raise CralwerException("番号为空")
 
-        api_url = f"{self.base_url}/videos/vod/movies/detail/-/dvd_id={number}/json"
+        api_url = f"{self.base_url}{DETAIL_PATH.format(number=quote(number, safe=''))}"
         ctx.debug(f"API URL: {api_url}")
         ctx.debug_info.search_urls = [api_url]
         ctx.debug_info.detail_urls = [api_url]
 
-        # r18.dev 前面有 Cloudflare: 带浏览器指纹但 TLS 非浏览器的请求会被 403, 用朴素 UA 反而正常
-        payload, error = await self.async_client.get_json(api_url, headers=self._api_headers())
+        payload, error = await self.async_client.get_json(api_url, headers=API_HEADERS)
         if payload is None:
             raise CralwerException(f"API 请求失败: {error}")
         if not isinstance(payload, dict) or not payload.get("title"):

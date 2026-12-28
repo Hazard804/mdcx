@@ -6,6 +6,7 @@ from mdcx.config.manager import manager
 from mdcx.crawlers.base import get_crawler
 from mdcx.crawlers.theporndb import (
     TheporndbCrawler,
+    _site_matches,
     get_number,
     get_real_url,
     read_data,
@@ -850,3 +851,9 @@ def test_select_phash_match_prefers_clear_distance():
     matched = select_phash_match([scene], "0123456789abcdef", 7200, "scenes")
     assert matched is not None
     assert matched[0] == "https://api.theporndb.net/scenes/hash-scene"
+
+
+def test_site_matches_ignores_generic_word_as_site_evidence():
+    item = {"site": {"name": "DBM Video", "short_name": "dbmv"}}
+    assert _site_matches(item, "video") is False
+    assert _site_matches(item, "dbm") is True

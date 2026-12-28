@@ -1,5 +1,4 @@
 import pytest
-
 from lxml import etree
 
 from mdcx.config.enums import Language

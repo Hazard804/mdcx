@@ -142,9 +142,7 @@ class AvbaseCrawler(BaseCrawler):
         detail_work_id = str(work.get("work_id") or "").strip()
         input_number = str(ctx.input.number or "").strip()
         if detail_work_id and input_number and not number_matches_work(input_number, detail_work_id):
-            raise CralwerException(
-                f"详情页番号与输入不一致（输入 {input_number}，返回 {detail_work_id}）"
-            )
+            raise CralwerException(f"详情页番号与输入不一致（输入 {input_number}，返回 {detail_work_id}）")
 
         products = [product_item for product_item in (work.get("products") or []) if isinstance(product_item, dict)]
         product = self._pick_product(products)
