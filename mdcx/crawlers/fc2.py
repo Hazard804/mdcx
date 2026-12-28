@@ -110,17 +110,26 @@ def getOutline(html):  # 获取简介
     return outline
 
 
+def parseRuntimeClock(text: str) -> str:
+    """把 FC2 时长写法转成分钟数.
+
+    FC2 页面里两段式是 `分:秒`（如 57:03），三段式是 `时:分:秒`（如 01:02:03），
+    秒数满 30 进位，与其它站点的时长解析保持一致.
+    """
+    match = re.fullmatch(r"(\d{1,3}):(\d{2})(?::(\d{2}))?", str(text or "").strip())
+    if not match:
+        return ""
+    first, second, third = match.groups()
+    if third is None:
+        minutes = int(first) + (1 if int(second) >= 30 else 0)
+    else:
+        minutes = int(first) * 60 + int(second) + (1 if int(third) >= 30 else 0)
+    return str(minutes) if minutes > 0 else ""
+
+
 def getRuntime(html):  # 获取时长（分钟）
     result = html.xpath('string(//p[@class="items_article_info"])').strip()
-    if not result or ":" not in result:
-        return ""
-    temp_list = result.split(":")
-    runtime = ""
-    if len(temp_list) == 3:
-        runtime = int(temp_list[0]) * 60 + int(temp_list[1])
-    elif len(temp_list) <= 2:
-        runtime = int(temp_list[0])
-    return str(runtime)
+    return parseRuntimeClock(result)
 
 
 def getScore(html):  # 获取评分
@@ -264,18 +273,15 @@ def getWaybackTitle(html, number: str) -> str:
 
 
 def getWaybackRuntime(html) -> str:
-    """老版页面的 再生時間 兜底解析, 如 01:02 或 01:02:03."""
+    """老版页面的 再生時間 兜底解析, 支持 分:秒 与 时:分:秒 两种写法."""
     runtime = getRuntime(html)
     if runtime:
         return runtime
     text = html.xpath("string(//body)")
-    match = re.search(r"再生時間\s*[:：]?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?", text or "")
+    match = re.search(r"再生時間\s*[:：]?\s*(\d{1,3}:\d{2}(?::\d{2})?)", text or "")
     if not match:
         return ""
-    hours, minutes, seconds = match.groups()
-    if seconds is not None:
-        return str(int(hours) * 60 + int(minutes))
-    return str(int(hours) * 60 + int(minutes)) if int(minutes) < 60 else str(int(hours))
+    return parseRuntimeClock(match.group(1))
 
 
 def getMosaic(tag, title):  # 获取马赛克
@@ -330,6 +336,8 @@ class Fc2Crawler(BaseCrawler):
                     if wayback_url and wayback_url not in ctx.debug_info.detail_urls:
                         ctx.debug_info.detail_urls.append(wayback_url)
                     ctx.debug(f"官方详情页不可用, 使用 Wayback 快照: {wayback_url}")
+                elif not wayback_error:
+                    wayback_error = "Wayback 快照不是有效的详情页"
 
         if isNotFoundPage(html_info):
             raise CralwerException("搜索结果: 未匹配到番号！")

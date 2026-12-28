@@ -267,6 +267,7 @@ async def test_sanitize_extrafanart_urls_falls_back_to_full_validation_when_rand
         ("ABP-123", "ABP-123", True),
         ("abp_123", "ABP-123", True),
         ("259LUXU-1111", "LUXU-1111", True),
+        ("ARA-174", "261ARA-174", True),
         ("259LUXU-1111", "LUXU-1112", False),
         ("03-08", "TEN1-3-8", False),
         ("", "ABP-123", False),
@@ -327,3 +328,48 @@ async def test_parse_search_page_rejects_fuzzy_results_not_matching_number():
 
     with pytest.raises(CralwerException, match="搜索结果均与番号不匹配"):
         await crawler._parse_search_page(ctx, Selector(text=html), "https://www.avbase.net/works?q=03-08")
+
+
+@pytest.mark.asyncio
+async def test_parse_search_page_falls_back_to_matching_href_when_works_list_incomplete():
+    crawler = AvbaseCrawler(client=None)
+    ctx = crawler.new_context(_input_with_number("ABP-123"))
+    html = _html_with_next_data(
+        {
+            "props": {
+                "pageProps": {
+                    "works": [{"prefix": "prestige", "work_id": "ABP-124"}],
+                }
+            }
+        },
+        extra_body='<a href="/works/ABP-123">作品</a>',
+    )
+
+    urls = await crawler._parse_search_page(ctx, Selector(text=html), "https://www.avbase.net/works?q=ABP-123")
+
+    assert urls == ["https://www.avbase.net/works/ABP-123"]
+
+
+@pytest.mark.asyncio
+async def test_parse_search_page_validates_fixed_xpath_result_against_number():
+    crawler = AvbaseCrawler(client=None)
+    ctx = crawler.new_context(_input_with_number("ABP-123"))
+    html = _search_page_with_result_id("prestige:ABP-123")
+
+    urls = await crawler._parse_search_page(ctx, Selector(text=html), "https://www.avbase.net/works?q=ABP-123")
+
+    assert urls == ["https://www.avbase.net/works/prestige:ABP-123"]
+
+
+@pytest.mark.asyncio
+async def test_parse_detail_page_rejects_mismatched_work_id():
+    crawler = AvbaseCrawler(client=None)
+    ctx = crawler.new_context(_input_with_number("ABP-123"))
+    payload = {"props": {"pageProps": {"work": {"work_id": "ABP-124", "products": []}}}}
+
+    with pytest.raises(CralwerException, match="详情页番号与输入不一致"):
+        await crawler._parse_detail_page(
+            ctx,
+            Selector(text=_html_with_next_data(payload)),
+            "https://www.avbase.net/works/ABP-124",
+        )

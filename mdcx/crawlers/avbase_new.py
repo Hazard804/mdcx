@@ -3,7 +3,7 @@ import json
 import random
 import re
 from typing import Any, override
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, unquote, urljoin
 
 from parsel import Selector
 
@@ -25,14 +25,19 @@ def _number_key(value: str) -> str:
 
 
 def number_matches_work(number: str, work_id: str) -> bool:
-    """校验 avbase 的 work_id 是否与输入番号一致（忽略分隔符；兼容 259LUXU-1111 → LUXU-1111）."""
+    """校验 avbase 的 work_id 是否与输入番号一致（忽略分隔符；兼容 259LUXU-1111 ↔ LUXU-1111）."""
     target = _number_key(number)
     work = _number_key(work_id)
     if not target or not work:
         return False
     if target == work:
         return True
-    return bool(re.fullmatch(r"\d{3}[A-Z]{2,}\d+", target) and target[3:] == work)
+    # 三位数字前缀的番号（如 259LUXU-1111）与去掉前缀的 work_id（LUXU-1111）视为同一作品，
+    # 两个方向都要兼容，站点不同页面可能返回带前缀或不带前缀的写法
+    prefix_pattern = r"\d{3}[A-Z]{2,}\d+"
+    if re.fullmatch(prefix_pattern, target) and target[3:] == work:
+        return True
+    return bool(re.fullmatch(prefix_pattern, work) and work[3:] == target)
 
 
 class AvbaseCrawler(BaseCrawler):
@@ -73,6 +78,12 @@ class AvbaseCrawler(BaseCrawler):
     def _work_detail_url(self, result_id: str) -> str:
         return f"{self.base_url}/works/{quote(result_id, safe=':')}"
 
+    @staticmethod
+    def _result_id_matches_number(number: str, result_id: str) -> bool:
+        """校验搜索结果 ID（可能是 prefix:work_id）里的 work_id 是否与输入番号一致."""
+        work_id = result_id.rsplit(":", 1)[-1]
+        return number_matches_work(number, work_id)
+
     @override
     async def _parse_search_page(self, ctx, html: Selector, search_url: str) -> list[str] | str | None:
         number = str(ctx.input.number or "").strip()
@@ -84,39 +95,40 @@ class AvbaseCrawler(BaseCrawler):
         except CralwerException:
             next_data = {}
         works = ((next_data.get("props") or {}).get("pageProps") or {}).get("works") or []
-        if works:
-            returned_ids: list[str] = []
-            first_valid_url: str | None = None
-            for work in works:
-                if not isinstance(work, dict):
-                    continue
-                work_id = str(work.get("work_id") or "").strip()
-                if not work_id:
-                    continue
-                prefix = str(work.get("prefix") or "").strip()
-                result_id = f"{prefix}:{work_id}" if prefix else work_id
-                returned_ids.append(result_id)
-                if not WORK_RESULT_ID_PATTERN.fullmatch(result_id):
-                    continue
-                detail_url = self._work_detail_url(result_id)
-                if first_valid_url is None:
-                    first_valid_url = detail_url
-                if not number:
-                    # 没有番号（底层直接复用解析器）时保持旧行为：取首个作品
-                    ctx.debug(f"通过 __NEXT_DATA__ 命中首个结果 ID: {result_id}")
-                    return [detail_url]
-                if number_matches_work(number, work_id):
-                    ctx.debug(f"通过 __NEXT_DATA__ 命中番号匹配的结果 ID: {result_id}")
-                    return [detail_url]
-            if not number and first_valid_url:
-                return [first_valid_url]
-            if number:
-                raise CralwerException(
-                    f"搜索结果均与番号不匹配（输入 {number}，返回 {'、'.join(returned_ids[:3]) or '无'}）"
-                )
+        returned_ids: list[str] = []
+        first_valid_url: str | None = None
+        for work in works:
+            if not isinstance(work, dict):
+                continue
+            work_id = str(work.get("work_id") or "").strip()
+            if not work_id:
+                continue
+            prefix = str(work.get("prefix") or "").strip()
+            result_id = f"{prefix}:{work_id}" if prefix else work_id
+            returned_ids.append(result_id)
+            if not WORK_RESULT_ID_PATTERN.fullmatch(result_id):
+                continue
+            detail_url = self._work_detail_url(result_id)
+            if first_valid_url is None:
+                first_valid_url = detail_url
+            if not number:
+                # 没有番号（底层直接复用解析器）时保持旧行为：取首个作品
+                ctx.debug(f"通过 __NEXT_DATA__ 命中首个结果 ID: {result_id}")
+                return [detail_url]
+            if number_matches_work(number, work_id):
+                ctx.debug(f"通过 __NEXT_DATA__ 命中番号匹配的结果 ID: {result_id}")
+                return [detail_url]
+        if not number and first_valid_url:
+            return [first_valid_url]
 
+        # 嵌入式搜索结果不匹配时仍尝试固定 XPath / 作品链接兜底，但候选同样要通过番号校验，
+        # 避免 __NEXT_DATA__.works 不完整时直接放弃可用结果，也避免回退到错误的第一个结果。
         first_result_id = html.xpath(f"normalize-space({SEARCH_FIRST_RESULT_ID_XPATH})").get(default="").strip()
-        if first_result_id and WORK_RESULT_ID_PATTERN.fullmatch(first_result_id):
+        if (
+            first_result_id
+            and WORK_RESULT_ID_PATTERN.fullmatch(first_result_id)
+            and (not number or self._result_id_matches_number(number, first_result_id))
+        ):
             detail_url = self._work_detail_url(first_result_id)
             ctx.debug(f"通过固定 XPath 命中首个结果 ID: {first_result_id}")
             return [detail_url]
@@ -124,10 +136,19 @@ class AvbaseCrawler(BaseCrawler):
         # 最后回退到首个作品链接，排除导航里的 /works/recent 与 /works/date。
         for href in html.xpath('//a[starts-with(@href, "/works/")]/@href').getall():
             href_text = str(href).strip()
-            if SEARCH_RESULT_HREF_PATTERN.fullmatch(href_text):
-                detail_url = urljoin(self.base_url, href_text)
-                ctx.debug(f"固定 XPath 未命中，回退到首个作品链接: {detail_url}")
-                return [detail_url]
+            if not SEARCH_RESULT_HREF_PATTERN.fullmatch(href_text):
+                continue
+            result_id = unquote(href_text.rsplit("/", 1)[-1])
+            if number and not self._result_id_matches_number(number, result_id):
+                continue
+            detail_url = urljoin(self.base_url, href_text)
+            ctx.debug(f"固定 XPath 未命中，回退到首个作品链接: {detail_url}")
+            return [detail_url]
+
+        if number and returned_ids:
+            raise CralwerException(
+                f"搜索结果均与番号不匹配（输入 {number}，返回 {'、'.join(returned_ids[:3]) or '无'}）"
+            )
 
         return None
 

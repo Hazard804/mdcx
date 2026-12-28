@@ -32,7 +32,7 @@ from ..config.resource_policy import resource_policy
 from ..manual import ManualConfig
 from ..models.flags import Flags
 from ..models.log_buffer import LogBuffer
-from ..models.log_style import ICON_WARN, image_from_label, seconds
+from ..models.log_style import ICON_SUCCESS, ICON_WARN, image_from_label, seconds
 from ..models.types import CrawlersResult, OtherInfo
 from ..signals import signal
 from ..utils import get_used_time, split_path
@@ -989,9 +989,12 @@ async def thumb_download(
                         Flags.file_done_dic[result.number].update({"thumb": thumb_final_path})
                     other.thumb_marked = False
                     result.thumb_from = "剧照兜底"
-                    LogBuffer.log().write(f"\n ⚠️ 缩略图不可用，已用剧照兜底  {seconds(get_used_time(start_time))} ")
                     LogBuffer.log().write(
-                        f"\n ✅ 缩略图完成 {image_from_label(result.thumb_from)}  {seconds(get_used_time(start_time))} "
+                        f"\n {ICON_WARN} 缩略图不可用，已用剧照兜底  {seconds(get_used_time(start_time))} "
+                    )
+                    LogBuffer.log().write(
+                        f"\n {ICON_SUCCESS} 缩略图完成 {image_from_label(result.thumb_from)}  "
+                        f"{seconds(get_used_time(start_time))} "
                     )
                     other.thumb_path = thumb_final_path
                     return True

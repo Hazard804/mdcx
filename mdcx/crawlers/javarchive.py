@@ -230,22 +230,6 @@ def parse_runtime(value: str) -> str:
     return numbers[0] if numbers else ""
 
 
-def parse_fc2_runtime(value: str) -> str:
-    """FC2 页的 再生時間 常见两种写法: '01:02'(时:分) 与 '85:29'(分:秒)."""
-    text = clean_text(value)
-    clock = CLOCK_RE.fullmatch(text)
-    if not clock or clock.group(3) is not None:
-        return parse_runtime(text)
-    first, second = clock.groups()[:2]
-    first_num, second_num = int(first), int(second)
-    # FC2 短视频常见 '01:02' 表示 1 小时 2 分; 超过 12 的两位数字按分钟处理
-    if len(first) <= 2 and first_num <= 12 and second_num < 60:
-        total = first_num * 60 + second_num
-    else:
-        total = first_num + (1 if second_num >= 30 else 0)
-    return str(total) if total > 0 else ""
-
-
 def split_multi(value: str) -> list[str]:
     """按站点使用的多种分隔符拆分多值字段并保序去重."""
     items = (clean_text(item) for item in re.split(r"[｜|,，、/]", value or ""))
@@ -472,11 +456,8 @@ class JavarchiveParser(DetailPageParser):
 
     @override
     async def runtime(self, ctx, html) -> FieldRes:
-        info = parse_info_map(html)
-        runtime = field_value(info, "収録時間", "时长", "Runtime")
-        if runtime:
-            return parse_runtime(runtime)
-        return parse_fc2_runtime(field_value(info, "再生時間"))
+        # FC2 模板的 再生時間 与其它时长写法一致: 两段为 分:秒, 三段为 时:分:秒
+        return parse_runtime(field_value(parse_info_map(html), "収録時間", "时长", "Runtime", "再生時間"))
 
     @override
     async def studio(self, ctx, html) -> FieldRes:

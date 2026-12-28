@@ -4,7 +4,7 @@ from mdcx.crawlers.javarchive import (
     JavarchiveCrawler,
     clean_title,
     match_number,
-    parse_fc2_runtime,
+    parse_runtime,
     split_info_line,
 )
 
@@ -40,7 +40,16 @@ def test_split_info_line_keeps_time_value_intact():
     assert split_info_line("販売日 2020/09/23") == ("販売日", "2020/09/23")
 
 
-def test_parse_fc2_runtime_handles_hour_minute_and_minute_second():
-    assert parse_fc2_runtime("01:02") == "62"
-    assert parse_fc2_runtime("85:29") == "85"
-    assert parse_fc2_runtime("01:02:30") == "63"
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("57:03", "57"),
+        ("57:45", "58"),
+        ("85:29", "85"),
+        ("01:02", "1"),
+        ("01:02:30", "63"),
+        ("01:02:03", "62"),
+    ],
+)
+def test_parse_fc2_runtime_treats_two_part_clock_as_minutes_seconds(value: str, expected: str):
+    assert parse_runtime(value) == expected

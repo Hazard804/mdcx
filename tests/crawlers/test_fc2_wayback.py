@@ -3,13 +3,14 @@ from lxml import etree
 
 from mdcx.config.enums import Language
 from mdcx.config.manager import manager
-from mdcx.crawlers.fc2 import Fc2Crawler, getWaybackTitle
+from mdcx.crawlers.fc2 import Fc2Crawler, getWaybackRuntime, getWaybackTitle
 from mdcx.models.types import CrawlerInput
 
 
 class FakeWaybackClient:
-    def __init__(self, snapshot_available: bool = True):
+    def __init__(self, snapshot_available: bool = True, snapshot_invalid: bool = False):
         self.snapshot_available = snapshot_available
+        self.snapshot_invalid = snapshot_invalid
 
     async def get_text(self, url, **kwargs):
         if url == "https://adult.contents.fc2.com/article/613124/":
@@ -22,6 +23,8 @@ class FakeWaybackClient:
                 "",
             )
         if url == "https://web.archive.org/web/20220612204522id_/https://adult.contents.fc2.com/article/613124/":
+            if self.snapshot_invalid:
+                return "<html><head><title>ログイン FC2</title></head><body>login</body></html>", ""
             return (
                 "<html><head><title>ここあちゃんアンソロジー 完全版 FC2-PPV-613124</title></head>"
                 "<body>販売日 2020/09/23</body></html>",
@@ -81,3 +84,38 @@ def test_wayback_title_rejects_login_page():
         etree.HTMLParser(),
     )
     assert getWaybackTitle(html, "613124") == ""
+
+
+@pytest.mark.asyncio
+async def test_fc2_reports_invalid_wayback_snapshot_reason(monkeypatch):
+    monkeypatch.setattr(manager.config, "fields_rule", "")
+    crawler = Fc2Crawler(client=FakeWaybackClient(snapshot_invalid=True))
+    res = await crawler.run(make_input("FC2-613124"))
+
+    assert res.data is None
+    error = str(res.debug_info.error or "")
+    assert "未进入影片详情页" in error
+    assert "Wayback 快照不是有效的详情页" in error
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("57:03", "57"),
+        ("57:45", "58"),
+        ("85:29", "85"),
+        ("01:02", "1"),
+        ("01:02:30", "63"),
+    ],
+)
+def test_wayback_runtime_parses_minutes_seconds_and_hours_minutes_seconds(text: str, expected: str):
+    html = etree.fromstring(f"<html><body>再生時間 {text}</body></html>", etree.HTMLParser())
+    assert getWaybackRuntime(html) == expected
+
+
+def test_wayback_runtime_reads_legacy_article_info_clock():
+    html = etree.fromstring(
+        '<html><body><p class="items_article_info">57:03</p></body></html>',
+        etree.HTMLParser(),
+    )
+    assert getWaybackRuntime(html) == "57"

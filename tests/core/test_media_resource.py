@@ -573,3 +573,28 @@ async def test_media_resource_context_retries_download_when_image_conversion_fai
         context.close()
 
     assert calls == ["https://example.test/thumb.webp", "https://example.test/thumb.webp"]
+
+
+@pytest.mark.asyncio
+async def test_media_resource_context_does_not_retry_download_when_write_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    calls: list[str] = []
+
+    async def fake_request(method: str, url: str, **kwargs):
+        assert method == "GET"
+        calls.append(url)
+        return _FakeResponse(url, _jpeg_bytes()), ""
+
+    monkeypatch.setattr(manager.computed.async_client, "request", fake_request)
+
+    context = MediaResourceContext()
+    try:
+        target = tmp_path / "poster.jpg"
+        target.mkdir()
+        assert await context.save_image("https://example.test/poster.png", target, tmp_path) is False
+    finally:
+        context.close()
+
+    assert calls == ["https://example.test/poster.png"]

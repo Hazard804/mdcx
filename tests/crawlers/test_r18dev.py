@@ -13,11 +13,11 @@ PAYLOAD = {
     "runtime_minutes": 120,
     "series": {"name": "Series A"},
     "maker": {"name": "Maker A"},
-    "label": "Label A",
-    "director": {"name": "Director A"},
+    "label": {"name": "Label A"},
+    "director": "Director A",
     "actresses": [{"name": "Actor A"}, {"name": "Actor B"}, {"name": "Actor A"}],
     "categories": [{"name": "Tag A"}, {"name": "Tag B"}],
-    "images": {"jacket_image": {"large": "", "large2": "https://example.test/cover.jpg"}},
+    "images": {"jacket_image": {"large": " ", "large2": "https://example.test/cover.jpg"}},
     "sample": {"high": "", "low": "https://example.test/trailer.mp4"},
 }
 
